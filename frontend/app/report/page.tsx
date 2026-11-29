@@ -1,238 +1,261 @@
 "use client";
-import { useState, FormEvent } from "react";
+import { FormEvent, useState } from "react";
 import Link from "next/link";
-import { CloudRain, Upload, MapPin, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
-
-const CATEGORIES = ["Rainfall","Thunderstorm","Flood","Heatwave","Fog","DustStorm","StrongWind"];
-const STATES = [
-  "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat","Haryana",
-  "Himachal Pradesh","Jharkhand","Karnataka","Kerala","Madhya Pradesh","Maharashtra","Manipur",
-  "Meghalaya","Mizoram","Nagaland","Odisha","Punjab","Rajasthan","Sikkim","Tamil Nadu",
-  "Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal",
-  "Andaman and Nicobar Islands","Chandigarh","Dadra and Nagar Haveli","Delhi","Jammu and Kashmir",
-  "Ladakh","Lakshadweep","Puducherry",
-];
+import BulletinShell from "@/components/bulletin/BulletinShell";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-type SubmitState = "idle" | "loading" | "success" | "error";
+const INDIAN_STATES = [
+  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
+  "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand",
+  "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur",
+  "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan",
+  "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh",
+  "Uttarakhand", "West Bengal", "Jammu & Kashmir", "Ladakh",
+];
 
-function Field({ label, required, children, hint }: { label: string; required?: boolean; children: React.ReactNode; hint?: string }) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-slate-300 mb-1.5">
-        {label} {required && <span className="text-red-400">*</span>}
-      </label>
-      {children}
-      {hint && <p className="text-xs text-slate-500 mt-1">{hint}</p>}
-    </div>
-  );
-}
+const CATEGORIES = [
+  "Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", "DustStorm", "StrongWind",
+];
 
 export default function ReportPage() {
-  const [form, setForm] = useState({
-    title: "", description: "", category: "", state: "", district: "",
-    city: "", latitude: "", longitude: "", reported_at: "",
-  });
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [state, setState] = useState("");
+  const [city, setCity] = useState("");
+  const [category, setCategory] = useState("");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
-  const [submitState, setSubmitState] = useState<SubmitState>("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [reportId, setReportId] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedId, setSubmittedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  function set(key: string, val: string) {
-    setForm(f => ({ ...f, [key]: val }));
+  function detectLocation() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(4));
+        setLongitude(pos.coords.longitude.toFixed(4));
+      },
+      () => setError("Unable to read browser location.")
+    );
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!form.title.trim() || !form.description.trim() || !form.state) {
-      setErrorMsg("Please fill in all required fields.");
-      return;
-    }
-    setSubmitState("loading");
-    setErrorMsg("");
-
-    const fd = new FormData();
-    Object.entries(form).forEach(([k, v]) => { if (v) fd.append(k, v); });
-    if (photo) fd.append("photo", photo);
-
+    setSubmitting(true);
+    setError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/reports`, { method: "POST", body: fd });
+      const fd = new FormData();
+      fd.append("title", title);
+      fd.append("description", description);
+      fd.append("state", state);
+      if (city) fd.append("city", city);
+      if (category) fd.append("category", category);
+      if (latitude) fd.append("latitude", latitude);
+      if (longitude) fd.append("longitude", longitude);
+      if (photo) fd.append("photo", photo);
+
+      const res = await fetch(`${API_BASE}/api/v1/reports`, {
+        method: "POST",
+        credentials: "include",
+        body: fd,
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail ?? "Submission failed");
+        throw new Error(err.detail ?? `Submission failed (${res.status})`);
       }
       const data = await res.json();
-      setReportId(data.id);
-      setSubmitState("success");
-    } catch (err: any) {
-      setErrorMsg(err.message ?? "Could not submit report. Please try again.");
-      setSubmitState("error");
+      setSubmittedId(data.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to submit report");
+    } finally {
+      setSubmitting(false);
     }
-  }
-
-  if (submitState === "success") {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-        <div className="max-w-md w-full text-center">
-          <div className="w-16 h-16 bg-green-900/40 border border-green-700 rounded-full flex items-center justify-center mx-auto mb-5">
-            <CheckCircle className="w-8 h-8 text-green-400" />
-          </div>
-          <h1 className="text-2xl font-bold text-white mb-3">Report Submitted!</h1>
-          <p className="text-slate-400 mb-2 text-sm leading-relaxed">
-            Your report has been received and queued for AI verification.
-            It will appear on the public map once verified.
-          </p>
-          {reportId && <p className="text-xs text-slate-500 mb-6 font-mono">Report ID: {reportId.slice(0,8)}…</p>}
-          <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Link href="/map" className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">View Map</Link>
-            <button onClick={() => { setSubmitState("idle"); setForm({ title:"",description:"",category:"",state:"",district:"",city:"",latitude:"",longitude:"",reported_at:"" }); setPhoto(null); }}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">
-              Submit Another
-            </button>
-          </div>
-        </div>
-      </div>
-    );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950">
-      {/* Nav */}
-      <nav className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur border-b border-slate-800">
-        <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-slate-300 hover:text-white text-sm font-medium">
-            <CloudRain className="w-4 h-4 text-blue-400" /> NWIP
-          </Link>
-          <div className="flex items-center gap-4">
-            <Link href="/dashboard" className="text-slate-400 hover:text-white text-sm">Dashboard</Link>
-            <Link href="/map" className="text-slate-400 hover:text-white text-sm">Map</Link>
+    <BulletinShell>
+      <div className="max-w-2xl">
+        <div className="section-rule mb-6">
+          <span className="font-label text-[var(--ink-2)] block">Citizen Observation Form</span>
+          <h1 className="text-2xl font-semibold">Submit Weather Report</h1>
+        </div>
+
+        {submittedId ? (
+          <div className="border-t border-b border-[var(--rule)] py-6 space-y-3">
+            <p className="font-label text-[var(--ok)]">Observation Recorded</p>
+            <p>
+              Your report has been logged for verification under reference{" "}
+              <span className="font-mono-tabular">{submittedId}</span>.
+            </p>
+            <div className="flex gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmittedId(null);
+                  setTitle("");
+                  setDescription("");
+                  setPhoto(null);
+                }}
+                className="btn-ink"
+              >
+                Submit Another
+              </button>
+              <Link href="/" className="btn-outline">
+                Return to Bulletin
+              </Link>
+            </div>
           </div>
-        </div>
-      </nav>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-6">
+            <div>
+              <label htmlFor="rep-title" className="font-label block mb-1">
+                01. Headline *
+              </label>
+              <input
+                id="rep-title"
+                type="text"
+                required
+                minLength={5}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Heavy rainfall and street waterlogging"
+                className="paper-input"
+              />
+            </div>
 
-      <div className="max-w-3xl mx-auto px-4 py-10">
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-white mb-2">Submit a Weather Report</h1>
-          <p className="text-slate-400 text-sm leading-relaxed">
-            Help build India's weather intelligence network. All reports are verified by our AI pipeline
-            before appearing on the public map. You may report anonymously.
-          </p>
-        </div>
+            <div>
+              <label htmlFor="rep-desc" className="font-label block mb-1">
+                02. Observation Description *
+              </label>
+              <textarea
+                id="rep-desc"
+                required
+                minLength={10}
+                rows={4}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Describe observed weather conditions, intensity, and local impact."
+                className="paper-input"
+              />
+            </div>
 
-        {/* AI pipeline info */}
-        <div className="bg-blue-900/20 border border-blue-800/40 rounded-xl p-4 mb-8">
-          <p className="text-xs text-blue-300 font-medium mb-1">How your report is processed</p>
-          <p className="text-xs text-blue-200/70 leading-relaxed">
-            Your report is validated → cleaned → classified into one of 7 weather categories →
-            credibility-scored against API and sensor data → checked for duplicates →
-            stored securely. Verified reports appear on the live India map.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Basic info */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-semibold text-slate-200">Report Details</h2>
-            <Field label="Report Title" required hint="Brief description, e.g. 'Heavy rainfall in Ludhiana'">
-              <input type="text" value={form.title} onChange={e => set("title", e.target.value)}
-                placeholder="Heavy rainfall causing flooding on main road"
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
-            </Field>
-            <Field label="Description" required hint="Include what you observed, when it started, and any impacts">
-              <textarea value={form.description} onChange={e => set("description", e.target.value)} rows={4}
-                placeholder="Describe what you observed in detail — weather conditions, estimated intensity, areas affected, any damage..."
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors resize-none" />
-            </Field>
-            <Field label="Weather Category" hint="Leave blank to let AI classify automatically">
-              <select value={form.category} onChange={e => set("category", e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-blue-500 transition-colors">
-                <option value="">Auto-classify (recommended)</option>
-                {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </Field>
-          </div>
-
-          {/* Location */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-slate-400" /> Location
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <Field label="State" required>
-                <select value={form.state} onChange={e => set("state", e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-blue-500 transition-colors">
-                  <option value="">Select state…</option>
-                  {STATES.map(s => <option key={s} value={s}>{s}</option>)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div>
+                <label htmlFor="rep-state" className="font-label block mb-1">
+                  03. State / UT *
+                </label>
+                <select
+                  id="rep-state"
+                  required
+                  value={state}
+                  onChange={(e) => setState(e.target.value)}
+                  className="paper-input bg-[var(--paper)]"
+                >
+                  <option value="">Select state</option>
+                  {INDIAN_STATES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
                 </select>
-              </Field>
-              <Field label="District">
-                <input type="text" value={form.district} onChange={e => set("district", e.target.value)}
-                  placeholder="e.g. Ludhiana"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
-              </Field>
-              <Field label="City / Area">
-                <input type="text" value={form.city} onChange={e => set("city", e.target.value)}
-                  placeholder="e.g. Civil Lines"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
-              </Field>
-              <Field label="Date & Time" hint="When did the event occur?">
-                <input type="datetime-local" value={form.reported_at} onChange={e => set("reported_at", e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-blue-500 transition-colors" />
-              </Field>
+              </div>
+
+              <div>
+                <label htmlFor="rep-city" className="font-label block mb-1">
+                  04. City / Locality
+                </label>
+                <input
+                  id="rep-city"
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="e.g. Pune"
+                  className="paper-input"
+                />
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-5">
-              <Field label="Latitude" hint="Optional · improves map placement">
-                <input type="number" step="0.0001" value={form.latitude} onChange={e => set("latitude", e.target.value)}
-                  placeholder="e.g. 30.9009"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
-              </Field>
-              <Field label="Longitude" hint="Optional · improves map placement">
-                <input type="number" step="0.0001" value={form.longitude} onChange={e => set("longitude", e.target.value)}
-                  placeholder="e.g. 75.8573"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
-              </Field>
+
+            <div>
+              <label htmlFor="rep-cat" className="font-label block mb-1">
+                05. Phenomenon Category
+              </label>
+              <select
+                id="rep-cat"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="paper-input bg-[var(--paper)]"
+              >
+                <option value="">Auto-classify on intake</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
             </div>
-          </div>
 
-          {/* Media */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-            <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2 mb-4">
-              <Upload className="w-4 h-4 text-slate-400" /> Photo Evidence (Optional)
-            </h2>
-            <label className="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-slate-700 hover:border-blue-500 rounded-xl cursor-pointer transition-colors bg-slate-800/40">
-              <input type="file" accept="image/*" className="hidden" onChange={e => setPhoto(e.target.files?.[0] ?? null)} />
-              <Upload className="w-6 h-6 text-slate-500 mb-2" />
-              <span className="text-xs text-slate-400">
-                {photo ? photo.name : "Click to upload · JPG, PNG, WEBP · max 10MB"}
-              </span>
-            </label>
-          </div>
-
-          {/* Error */}
-          {submitState === "error" && (
-            <div className="flex items-center gap-2 bg-red-900/30 border border-red-700/50 text-red-300 text-sm px-4 py-3 rounded-lg">
-              <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
+            <div>
+              <div className="flex items-baseline justify-between mb-1">
+                <span className="font-label">06. Coordinates (Optional)</span>
+                <button
+                  type="button"
+                  onClick={detectLocation}
+                  className="bg-transparent border-0 p-0 underline cursor-pointer font-label"
+                >
+                  Use Device Coordinates
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-6">
+                <input
+                  type="number"
+                  step="any"
+                  aria-label="Latitude"
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
+                  placeholder="Latitude (e.g. 28.61)"
+                  className="paper-input font-mono-tabular"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  aria-label="Longitude"
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
+                  placeholder="Longitude (e.g. 77.21)"
+                  className="paper-input font-mono-tabular"
+                />
+              </div>
             </div>
-          )}
 
-          {errorMsg && submitState === "idle" && (
-            <div className="flex items-center gap-2 bg-yellow-900/30 border border-yellow-700/50 text-yellow-300 text-sm px-4 py-3 rounded-lg">
-              <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
+            <div>
+              <label htmlFor="rep-photo" className="font-label block mb-1">
+                07. Supporting Photograph (Optional)
+              </label>
+              <input
+                id="rep-photo"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
+                className="block w-full text-sm py-2 border-b border-[var(--rule)]"
+              />
+              <p className="mt-1.5 text-xs text-[var(--ink-2)]">
+                Note: Embedded EXIF and GPS location metadata are stripped from uploaded photographs prior to storage.
+              </p>
             </div>
-          )}
 
-          <button type="submit" disabled={submitState === "loading"}
-            className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2">
-            {submitState === "loading" ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting…</> : "Submit Weather Report"}
-          </button>
+            {error && (
+              <p role="alert" className="text-sm text-[var(--alert)] border-l-2 border-[var(--alert)] pl-3">
+                {error}
+              </p>
+            )}
 
-          <p className="text-xs text-slate-500 text-center leading-relaxed">
-            Reports are anonymous unless you sign in. We do not share personal details publicly.
-            False or misleading reports are detected by our AI and flagged for review.
-          </p>
-        </form>
+            <div className="pt-2">
+              <button type="submit" disabled={submitting} className="btn-ink">
+                {submitting ? "Updating..." : "08. Submit Observation"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
-    </div>
+    </BulletinShell>
   );
 }

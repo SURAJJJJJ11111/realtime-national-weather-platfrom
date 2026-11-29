@@ -1,116 +1,73 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
-import { CloudRain, Filter, X, Layers, RefreshCw } from "lucide-react";
+import BulletinShell from "@/components/bulletin/BulletinShell";
+import type { MapEventItem, MapStationItem } from "@/components/map/MapContent";
+import { formatDateBulletin } from "@/lib/bulletin";
 
-// Leaflet must be loaded client-side only (uses `window`)
 const MapContent = dynamic(() => import("@/components/map/MapContent"), { ssr: false });
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-const CATEGORIES = ["Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", "DustStorm", "StrongWind"];
-const STATES = [
-  "Andhra Pradesh","Assam","Bihar","Chhattisgarh","Delhi","Goa","Gujarat","Haryana",
-  "Himachal Pradesh","Jharkhand","Karnataka","Kerala","Madhya Pradesh","Maharashtra",
-  "Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Punjab","Rajasthan","Sikkim",
-  "Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal",
-];
-
-export interface MapFilters {
-  state: string; category: string; status: string; minSeverity: string;
-}
+const CATEGORIES = ["", "Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", "DustStorm", "StrongWind"];
 
 export default function MapPage() {
-  const [filters, setFilters] = useState<MapFilters>({ state: "", category: "", status: "accepted", minSeverity: "" });
-  const [showFilters, setShowFilters] = useState(false);
-  const [eventCount, setEventCount] = useState<number | null>(null);
+  const [events, setEvents] = useState<MapEventItem[]>([]);
+  const [stations, setStations] = useState<MapStationItem[]>([]);
+  const [category, setCategory] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  function updateFilter(key: keyof MapFilters, val: string) {
-    setFilters(f => ({ ...f, [key]: val }));
-  }
-  function clearFilters() {
-    setFilters({ state: "", category: "", status: "accepted", minSeverity: "" });
-  }
+  useEffect(() => {
+    Promise.all([
+      fetch(`${API_BASE}/api/v1/weather/events?page_size=200`).then((r) => (r.ok ? r.json() : null)),
+      fetch(`${API_BASE}/api/v1/stations`).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([ev, st]) => {
+        if (ev?.items) setEvents(ev.items);
+        if (st?.stations) setStations(st.stations);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const issuedAt = events[0]?.updated_at ?? null;
 
   return (
-    <div className="h-screen flex flex-col bg-slate-950">
-      {/* Top bar */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 shrink-0 z-20">
-        <div className="flex items-center gap-4">
-          <Link href="/" className="flex items-center gap-2 text-slate-300 hover:text-white text-sm font-medium">
-            <CloudRain className="w-4 h-4 text-blue-400" /> NWIP
-          </Link>
-          <span className="text-slate-600">|</span>
-          <span className="text-sm font-semibold text-white">India Weather Map</span>
-          {eventCount !== null && (
-            <span className="text-xs text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">
-              {eventCount} event{eventCount !== 1 ? "s" : ""} shown
+    <BulletinShell issuedAt={issuedAt}>
+      <div className="section-rule mb-3 flex flex-col lg:flex-row lg:items-end justify-between gap-2">
+        <div>
+          <span className="font-label text-[var(--ink-2)] block">Synoptic Analysis</span>
+          <h1 className="text-2xl font-semibold">India Synoptic Chart</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-label">
+          {CATEGORIES.map((cat, idx) => (
+            <span key={cat || "all"} className="inline-flex items-center">
+              {idx > 0 && <span className="mr-2.5 text-[var(--rule-muted)]">/</span>}
+              <button
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`bg-transparent border-0 p-0 cursor-pointer font-label ${
+                  category === cat ? "underline decoration-2 font-bold" : "text-[var(--ink-2)]"
+                }`}
+              >
+                {cat || "All"}
+              </button>
             </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard" className="text-xs text-slate-400 hover:text-slate-200 px-2">Dashboard</Link>
-          <Link href="/analytics" className="text-xs text-slate-400 hover:text-slate-200 px-2">Analytics</Link>
-          <Link href="/report" className="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg">Report Event</Link>
-          <button
-            onClick={() => setShowFilters(f => !f)}
-            className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition-colors ${showFilters ? "bg-blue-600 border-blue-500 text-white" : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"}`}
-          >
-            <Filter className="w-3.5 h-3.5" /> Filters
-          </button>
-        </div>
-      </div>
-
-      {/* Filter panel */}
-      {showFilters && (
-        <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap gap-3 items-center shrink-0 z-20">
-          <select value={filters.state} onChange={e => updateFilter("state", e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-slate-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500">
-            <option value="">All States</option>
-            {STATES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <select value={filters.category} onChange={e => updateFilter("category", e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-slate-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500">
-            <option value="">All Categories</option>
-            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <select value={filters.status} onChange={e => updateFilter("status", e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-slate-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500">
-            <option value="">All Statuses</option>
-            <option value="accepted">Verified</option>
-            <option value="pending">Pending</option>
-            <option value="flagged">Flagged</option>
-          </select>
-          <select value={filters.minSeverity} onChange={e => updateFilter("minSeverity", e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-slate-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500">
-            <option value="">Any Severity</option>
-            <option value="1">Low+</option><option value="2">Moderate+</option>
-            <option value="3">High+</option><option value="4">Severe+</option><option value="5">Extreme only</option>
-          </select>
-          <button onClick={clearFilters} className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 px-2 py-1.5">
-            <X className="w-3 h-3" /> Clear
-          </button>
-        </div>
-      )}
-
-      {/* Map (fills remaining height) */}
-      <div className="flex-1 relative">
-        <MapContent filters={filters} onEventCountChange={setEventCount} />
-      </div>
-
-      {/* Legend */}
-      <div className="absolute bottom-6 left-4 z-[1000] bg-slate-900/95 border border-slate-700 rounded-xl p-3 pointer-events-none">
-        <p className="text-xs font-semibold text-slate-300 mb-2 flex items-center gap-1.5"><Layers className="w-3 h-3" /> Event Categories</p>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-          {[["🌧️","Rainfall","#3b82f6"],["⛈️","Thunderstorm","#7c3aed"],["🌊","Flood","#0891b2"],
-            ["🌡️","Heatwave","#dc2626"],["🌫️","Fog","#64748b"],["🌪️","Dust Storm","#d97706"],["💨","Strong Wind","#0d9488"]
-          ].map(([icon, name]) => (
-            <div key={name as string} className="flex items-center gap-1.5">
-              <span className="text-xs">{icon as string}</span>
-              <span className="text-xs text-slate-400">{name as string}</span>
-            </div>
           ))}
         </div>
       </div>
-    </div>
+
+      {loading && <p className="font-label text-[var(--ink-2)] mb-2">Updating...</p>}
+
+      <MapContent
+        events={events}
+        stations={stations}
+        selectedCategory={category}
+        heightClass="h-[520px] lg:h-[640px]"
+      />
+      <p className="mt-2 text-sm text-[var(--ink-2)]">
+        <span className="font-label text-[var(--ink)] mr-1.5">Fig. 1</span>
+        Active events, {formatDateBulletin(issuedAt)}, simulated stations hollow<sup>2</sup>.
+        Symbols: ○ Watch, △ Warning, ■ Critical, ● Real station, ○S Simulated station.
+      </p>
+    </BulletinShell>
   );
 }

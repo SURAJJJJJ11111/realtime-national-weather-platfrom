@@ -1,191 +1,280 @@
 "use client";
-/**
- * MapContent — Leaflet map rendered client-side only.
- * Uses OpenStreetMap tiles (no API key needed).
- * Shows weather event markers with clustering and popups.
- */
 import { useEffect, useRef, useState } from "react";
-import type { MapFilters } from "@/app/map/page";
+import "leaflet/dist/leaflet.css";
 
-interface WeatherEvent {
-  id: string; title: string; category: string; state: string; city?: string;
-  latitude: number; longitude: number; severity: number;
-  verification_status: string; credibility_score: number;
-  description?: string; report_count: number; created_at: string;
+export interface MapEventItem {
+  id: string;
+  title: string;
+  category: string;
+  state: string;
+  city?: string | null;
+  latitude: number;
+  longitude: number;
+  severity: number;
+  credibility_score: number;
+  report_count: number;
+  source_count?: number;
+  updated_at?: string;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
-const CATEGORY_COLORS: Record<string, string> = {
-  Rainfall: "#3b82f6", Thunderstorm: "#7c3aed", Flood: "#0891b2",
-  Heatwave: "#dc2626", Fog: "#94a3b8", DustStorm: "#d97706", StrongWind: "#0d9488",
-};
-const CATEGORY_ICONS: Record<string, string> = {
-  Rainfall: "🌧️", Thunderstorm: "⛈️", Flood: "🌊",
-  Heatwave: "🌡️", Fog: "🌫️", DustStorm: "🌪️", StrongWind: "💨",
-};
-const SEVERITY_LABELS = ["", "Low", "Moderate", "High", "Severe", "Extreme"];
-
-function buildQuery(filters: MapFilters) {
-  const p = new URLSearchParams({ page: "1", page_size: "200" });
-  if (filters.state) p.set("state", filters.state);
-  if (filters.category) p.set("category", filters.category);
-  if (filters.status) p.set("verification_status", filters.status);
-  if (filters.minSeverity) p.set("min_severity", filters.minSeverity);
-  return p.toString();
+export interface MapStationItem {
+  id: string;
+  name: string;
+  state: string;
+  city?: string | null;
+  latitude: number;
+  longitude: number;
+  status: string;
+  is_simulated: boolean;
+  last_seen?: string | null;
+  temperature?: number | null;
+  wind_speed?: number | null;
 }
+
+interface MapContentProps {
+  events: MapEventItem[];
+  stations?: MapStationItem[];
+  selectedCategory?: string;
+  heightClass?: string;
+}
+
+// Simplified India coastline & border coordinates [lat, lon] for paper synoptic chart
+const INDIA_OUTLINE: [number, number][] = [
+  [35.5, 74.5], [35.0, 77.8], [32.7, 79.0], [31.1, 78.9], [30.1, 80.3],
+  [28.8, 80.1], [27.5, 83.2], [26.8, 87.9], [27.9, 88.9], [27.3, 91.6],
+  [28.2, 95.8], [27.1, 97.1], [24.5, 94.3], [22.1, 92.9], [23.8, 91.2],
+  [25.1, 89.8], [22.2, 89.0], [21.6, 87.5], [19.8, 85.9], [17.7, 83.3],
+  [15.8, 80.9], [13.1, 80.3], [10.3, 79.9], [8.1, 77.5], [9.9, 76.2],
+  [12.9, 74.8], [15.4, 73.8], [19.1, 72.8], [21.1, 72.6], [20.7, 70.9],
+  [22.4, 69.0], [23.7, 68.5], [24.7, 71.0], [26.8, 70.2], [29.9, 73.9],
+  [32.4, 74.6], [35.5, 74.5],
+];
+
+const REFERENCE_CITIES: { name: string; lat: number; lon: number }[] = [
+  { name: "DELHI", lat: 28.61, lon: 77.21 },
+  { name: "MUMBAI", lat: 19.08, lon: 72.88 },
+  { name: "CHENNAI", lat: 13.08, lon: 80.27 },
+  { name: "KOLKATA", lat: 22.57, lon: 88.36 },
+  { name: "BENGALURU", lat: 12.97, lon: 77.59 },
+  { name: "HYDERABAD", lat: 17.39, lon: 78.49 },
+  { name: "AHMEDABAD", lat: 23.02, lon: 72.57 },
+  { name: "JAIPUR", lat: 26.91, lon: 75.79 },
+];
 
 export default function MapContent({
-  filters, onEventCountChange,
-}: { filters: MapFilters; onEventCountChange: (n: number) => void }) {
+  events,
+  stations = [],
+  selectedCategory = "",
+  heightClass = "h-[460px] lg:h-[540px]",
+}: MapContentProps) {
   const mapRef = useRef<HTMLDivElement>(null);
-  const leafletRef = useRef<any>(null);
-  const layerGroupRef = useRef<any>(null);
-  const [error, setError] = useState<string | null>(null);
+  const mapInstance = useRef<any>(null);
+  const [mapReady, setMapReady] = useState(false);
 
-  // Initialise Leaflet once (safe under React 18 StrictMode double-invoke)
   useEffect(() => {
-    if (leafletRef.current || !mapRef.current) return;
+    if (!mapRef.current) return;
     let cancelled = false;
 
     import("leaflet").then((L) => {
-      if (cancelled || !mapRef.current || leafletRef.current) return;
-      if ((mapRef.current as any)._leaflet_id) return;
+      if (cancelled || !mapRef.current) return;
 
-      // Fix default marker icon path broken by webpack
-      delete (L.Icon.Default.prototype as any)._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-        iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-        shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-      });
+      const container = mapRef.current as any;
+      if (container._leaflet_id || mapInstance.current) {
+        return;
+      }
 
       const map = L.map(mapRef.current, {
-        center: [22.5, 82.0], zoom: 5, minZoom: 4, maxZoom: 15,
+        center: [22.2, 82.0],
+        zoom: 4.5,
+        zoomSnap: 0.5,
+        minZoom: 4,
+        maxZoom: 10,
         zoomControl: true,
+        attributionControl: false,
       });
 
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        maxZoom: 19,
+      mapInstance.current = map;
+
+      // Graticule lines (every 4 degrees)
+      const gratGroup = L.layerGroup().addTo(map);
+      for (let lat = 8; lat <= 36; lat += 4) {
+        L.polyline(
+          [[lat, 66], [lat, 99]],
+          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.6, interactive: false }
+        ).addTo(gratGroup);
+        L.marker([lat, 66.4], {
+          interactive: false,
+          icon: L.divIcon({
+            className: "",
+            html: `<span style="font-family:var(--font-mono),monospace;font-size:10px;color:#4A4A42;">${lat}°N</span>`,
+          }),
+        }).addTo(gratGroup);
+      }
+      for (let lon = 68; lon <= 96; lon += 4) {
+        L.polyline(
+          [[6, lon], [37, lon]],
+          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.6, interactive: false }
+        ).addTo(gratGroup);
+        L.marker([6.6, lon], {
+          interactive: false,
+          icon: L.divIcon({
+            className: "",
+            html: `<span style="font-family:var(--font-mono),monospace;font-size:10px;color:#4A4A42;">${lon}°E</span>`,
+          }),
+        }).addTo(gratGroup);
+      }
+
+      // Custom paper landmass polygon
+      L.polygon(INDIA_OUTLINE, {
+        color: "#8A8676",
+        weight: 1.2,
+        fillColor: "#F2EEE3",
+        fillOpacity: 1,
+        interactive: false,
       }).addTo(map);
 
-      layerGroupRef.current = L.layerGroup().addTo(map);
-      leafletRef.current = { map, L };
-      fetchAndPlot();
+      // Reference city labels in Archivo Narrow
+      for (const c of REFERENCE_CITIES) {
+        L.marker([c.lat, c.lon], {
+          interactive: false,
+          icon: L.divIcon({
+            className: "",
+            iconSize: [80, 14],
+            iconAnchor: [-4, 7],
+            html: `<span style="font-family:var(--font-label),sans-serif;font-size:10px;letter-spacing:0.06em;color:#4A4A42;">${c.name}</span>`,
+          }),
+        }).addTo(map);
+      }
+
+      setMapReady(true);
     });
 
     return () => {
       cancelled = true;
-      if (leafletRef.current) {
-        leafletRef.current.map.remove();
-        leafletRef.current = null;
-        layerGroupRef.current = null;
+      setMapReady(false);
+      if (mapInstance.current) {
+        mapInstance.current.remove();
+        mapInstance.current = null;
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load events whenever filters change
   useEffect(() => {
-    if (!leafletRef.current) {
-      // Map not ready yet — retry after short delay
-      const t = setTimeout(() => fetchAndPlot(), 600);
-      return () => clearTimeout(t);
-    }
-    fetchAndPlot();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters]);
+    const map = mapInstance.current;
+    if (!map || !mapReady) return;
 
-  async function fetchAndPlot() {
-    if (!leafletRef.current) return;
-    const { map, L } = leafletRef.current;
-    const lg = layerGroupRef.current;
-
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/weather/events?${buildQuery(filters)}`);
-      if (!res.ok) throw new Error("API error");
-      const data = await res.json();
-      const events: WeatherEvent[] = data.items ?? [];
-      onEventCountChange(events.length);
-
-      lg.clearLayers();
-
-      events.forEach((ev) => {
-        if (!ev.latitude || !ev.longitude) return;
-        const color = CATEGORY_COLORS[ev.category] ?? "#64748b";
-        const icon_char = CATEGORY_ICONS[ev.category] ?? "🌤️";
-        const radius = 8 + ev.severity * 3;
-
-        // Custom div icon
-        const divIcon = L.divIcon({
-          className: "",
-          html: `<div style="
-            width:${radius * 2}px; height:${radius * 2}px;
-            background:${color}22; border:2px solid ${color};
-            border-radius:50%; display:flex; align-items:center;
-            justify-content:center; font-size:${radius * 0.9}px;
-            box-shadow:0 0 ${ev.severity > 3 ? 8 : 4}px ${color}66;
-          ">${icon_char}</div>`,
-          iconSize: [radius * 2, radius * 2],
-          iconAnchor: [radius, radius],
-        });
-
-        const credPct = Math.round((ev.credibility_score ?? 0) * 100);
-        const statusBadge = ev.verification_status === "accepted"
-          ? '<span style="color:#4ade80">✓ Verified</span>'
-          : ev.verification_status === "flagged"
-          ? '<span style="color:#f87171">⚑ Flagged</span>'
-          : '<span style="color:#fbbf24">⏳ Pending</span>';
-
-        const popup = L.popup({ maxWidth: 280, className: "nwip-popup" }).setContent(`
-          <div style="font-family:system-ui;padding:4px">
-            <div style="font-size:13px;font-weight:600;color:#f1f5f9;margin-bottom:6px">
-              ${icon_char} ${ev.title}
-            </div>
-            <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">
-              📍 ${ev.city ? ev.city + ", " : ""}${ev.state}
-            </div>
-            ${ev.description ? `<div style="font-size:11px;color:#cbd5e1;margin-bottom:8px;line-height:1.5">${ev.description.slice(0, 120)}${ev.description.length > 120 ? "…" : ""}</div>` : ""}
-            <div style="display:flex;gap:12px;font-size:11px;color:#94a3b8;margin-bottom:6px">
-              <span>📊 ${SEVERITY_LABELS[ev.severity] ?? ""} severity</span>
-              <span>📝 ${ev.report_count} report${ev.report_count !== 1 ? "s" : ""}</span>
-            </div>
-            <div style="font-size:11px;margin-bottom:8px">${statusBadge} · Credibility: ${credPct}%</div>
-            <a href="/events/${ev.id}" style="font-size:11px;color:#60a5fa;text-decoration:none">View full details →</a>
-          </div>
-        `);
-
-        L.marker([ev.latitude, ev.longitude], { icon: divIcon })
-          .bindPopup(popup)
-          .addTo(lg);
+    import("leaflet").then((L) => {
+      // Clear previous dynamic overlay layers
+      map.eachLayer((layer: any) => {
+        if (layer.options?.pane === "markerPane" || layer.options?.className === "nwip-dynamic") {
+          if (layer.options?.className === "nwip-dynamic" || layer._icon) {
+            // Keep graticule/city static markers by checking custom option
+            if (layer.options?.isDynamic) {
+              map.removeLayer(layer);
+            }
+          }
+        }
       });
-    } catch (e) {
-      setError("Could not load events — is the backend running?");
-      onEventCountChange(0);
-    }
-  }
+
+      // Optional temperature isolines in --iso (#2B5C8A) ONLY if >= 3 stations report temperature
+      const tempStations = stations.filter(
+        (s) => typeof s.temperature === "number" && !Number.isNaN(s.temperature)
+      );
+      if (tempStations.length >= 3) {
+        const sorted = [...tempStations].sort((a, b) => a.longitude - b.longitude);
+        const isoCoords = sorted.map((s) => [s.latitude, s.longitude] as [number, number]);
+        L.polyline(isoCoords, {
+          color: "#2B5C8A",
+          weight: 1,
+          dashArray: "4 3",
+          opacity: 0.85,
+          interactive: false,
+          className: "nwip-dynamic",
+          ...({ isDynamic: true } as any),
+        }).addTo(map);
+      }
+
+      // Station markers (real = filled dot + stem; simulated = hollow dot + "S")
+      for (const st of stations) {
+        if (st.latitude == null || st.longitude == null) continue;
+        const svg = st.is_simulated
+          ? `<svg width="26" height="18" viewBox="0 0 26 18" xmlns="http://www.w3.org/2000/svg">
+               <circle cx="8" cy="9" r="4" fill="#F2EEE3" stroke="#1A1A17" stroke-width="1.3"/>
+               <text x="14" y="12" font-family="IBM Plex Mono, monospace" font-size="9" fill="#4A4A42">S</text>
+             </svg>`
+          : `<svg width="22" height="18" viewBox="0 0 22 18" xmlns="http://www.w3.org/2000/svg">
+               <line x1="8" y1="9" x2="17" y2="4" stroke="#1A1A17" stroke-width="1.3"/>
+               <circle cx="8" cy="9" r="4" fill="#1A1A17"/>
+             </svg>`;
+
+        const marker = L.marker([st.latitude, st.longitude], {
+          ...({ isDynamic: true } as any),
+          icon: L.divIcon({
+            className: "",
+            iconSize: [26, 18],
+            iconAnchor: [8, 9],
+            html: svg,
+          }),
+        }).addTo(map);
+
+        marker.bindPopup(
+          `<div style="font-family:var(--font-serif),serif;font-size:13px;min-width:160px;">
+            <div style="font-family:var(--font-label),sans-serif;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:#4A4A42;">
+              STATION ${st.id} ${st.is_simulated ? "(SIMULATED)" : "(REAL)"}
+            </div>
+            <div style="font-weight:600;margin:2px 0;">${st.name}</div>
+            <div style="font-family:var(--font-mono),monospace;font-size:12px;">
+              ${st.city ?? st.state} · ${st.status.toUpperCase()}
+            </div>
+          </div>`
+        );
+      }
+
+      // Event severity glyphs: Watch = circle, Warning = triangle, Critical = filled square
+      const visibleEvents = selectedCategory
+        ? events.filter((e) => e.category === selectedCategory)
+        : events;
+
+      for (const ev of visibleEvents) {
+        if (ev.latitude == null || ev.longitude == null) continue;
+        let glyph = "";
+        if (ev.severity >= 4) {
+          glyph = `<svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="#C8321B" stroke="#1A1A17" stroke-width="1"/></svg>`;
+        } else if (ev.severity === 3) {
+          glyph = `<svg width="16" height="14" viewBox="0 0 16 14"><polygon points="8,1 15,13 1,13" fill="#B7791F" stroke="#1A1A17" stroke-width="1"/></svg>`;
+        } else {
+          glyph = `<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="#F2EEE3" stroke="#1A1A17" stroke-width="1.5"/></svg>`;
+        }
+
+        const marker = L.marker([ev.latitude, ev.longitude], {
+          ...({ isDynamic: true } as any),
+          icon: L.divIcon({
+            className: "",
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+            html: glyph,
+          }),
+        }).addTo(map);
+
+        marker.bindPopup(
+          `<div style="font-family:var(--font-serif),serif;font-size:13px;min-width:190px;">
+            <div style="font-family:var(--font-label),sans-serif;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:${ev.severity >= 4 ? "#C8321B" : "#4A4A42"};">
+              ${ev.category} · SEVERITY ${ev.severity}/5
+            </div>
+            <div style="font-weight:600;margin:3px 0;">${ev.title}</div>
+            <div style="font-family:var(--font-mono),monospace;font-size:11px;color:#4A4A42;">
+              ${ev.latitude.toFixed(2)}°N, ${ev.longitude.toFixed(2)}°E · ${ev.report_count} reports
+            </div>
+            <a href="/events/${ev.id}" style="display:inline-block;margin-top:4px;font-size:12px;color:#1A1A17;">Open bulletin entry</a>
+          </div>`
+        );
+      }
+    });
+  }, [events, stations, selectedCategory, mapReady]);
 
   return (
-    <div className="relative w-full h-full">
-      {/* Leaflet CSS */}
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-      <style>{`
-        .leaflet-container { background: #0f172a !important; }
-        .leaflet-tile { filter: brightness(0.75) saturate(0.6) !important; }
-        .nwip-popup .leaflet-popup-content-wrapper {
-          background: #1e293b !important; border: 1px solid #334155 !important;
-          border-radius: 10px !important; color: #f1f5f9 !important; box-shadow: 0 8px 32px rgba(0,0,0,0.5) !important;
-        }
-        .nwip-popup .leaflet-popup-tip { background: #1e293b !important; }
-        .leaflet-control-zoom a { background: #1e293b !important; color: #f1f5f9 !important; border-color: #334155 !important; }
-      `}</style>
-      <div ref={mapRef} className="w-full h-full" />
-      {error && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-red-900/80 border border-red-700 text-red-200 text-xs px-4 py-2 rounded-lg">
-          {error}
-        </div>
-      )}
+    <div className="border border-[var(--rule)] bg-[var(--water)] overflow-hidden relative">
+      <div ref={mapRef} className={`w-full ${heightClass}`} />
     </div>
   );
 }

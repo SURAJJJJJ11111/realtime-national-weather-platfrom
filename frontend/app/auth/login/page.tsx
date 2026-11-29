@@ -1,7 +1,7 @@
 "use client";
-import { useState, FormEvent } from "react";
+import { FormEvent, useState } from "react";
 import Link from "next/link";
-import { CloudRain, Loader2, AlertCircle } from "lucide-react";
+import BulletinShell from "@/components/bulletin/BulletinShell";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -28,60 +28,67 @@ export default function LoginPage() {
       }
       await res.json();
       window.location.href = "/admin";
-    } catch (err: any) {
-      setError(err.message ?? "Login failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Login failed");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-      <div className="max-w-sm w-full">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-12 h-12 bg-blue-600 rounded-xl mb-4">
-            <CloudRain className="w-6 h-6 text-white" />
-          </div>
-          <h1 className="text-xl font-bold text-white">Sign In to NWIP</h1>
-          <p className="text-slate-400 text-sm mt-1">Admin & Moderator access</p>
+    <BulletinShell>
+      <div className="max-w-md">
+        <div className="section-rule mb-6">
+          <span className="font-label text-[var(--ink-2)] block">Duty Officer Access</span>
+          <h1 className="text-2xl font-semibold">Sign In</h1>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1.5">Email</label>
-            <input type="email" value={email} onChange={e => setEmail(e.target.value)} required
+            <label htmlFor="login-email" className="font-label block mb-1">
+              01. Email Address
+            </label>
+            <input
+              id="login-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@nwip.dev"
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+              className="paper-input"
+            />
           </div>
+
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1.5">Password</label>
-            <input type="password" value={password} onChange={e => setPassword(e.target.value)} required
-              placeholder="••••••••"
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+            <label htmlFor="login-pass" className="font-label block mb-1">
+              02. Password
+            </label>
+            <input
+              id="login-pass"
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="paper-input"
+            />
           </div>
 
           {error && (
-            <div className="flex items-center gap-2 bg-red-900/30 border border-red-700/40 text-red-300 text-xs px-3 py-2.5 rounded-lg">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {error}
-            </div>
+            <p role="alert" className="text-sm text-[var(--alert)] border-l-2 border-[var(--alert)] pl-3">
+              {error}
+            </p>
           )}
 
-          <button type="submit" disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed text-white text-sm font-semibold py-2.5 rounded-lg transition-colors flex items-center justify-center gap-2">
-            {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Signing in…</> : "Sign In"}
-          </button>
+          <div className="flex items-center justify-between pt-2">
+            <button type="submit" disabled={loading} className="btn-ink">
+              {loading ? "Updating..." : "Sign In"}
+            </button>
+            <Link href="/auth/register" className="font-label">
+              Register Account
+            </Link>
+          </div>
         </form>
-
-        <div className="mt-4 bg-slate-900/50 border border-slate-800 rounded-xl p-4 text-xs text-slate-500">
-          <p className="font-medium text-slate-400 mb-1">Demo credentials (after seeding):</p>
-          <p>Admin: <code className="text-slate-300">admin@nwip.dev</code> / <code className="text-slate-300">Admin@12345</code></p>
-          <p>Mod: <code className="text-slate-300">mod@nwip.dev</code> / <code className="text-slate-300">Mod@12345</code></p>
-        </div>
-
-        <p className="text-center text-slate-500 text-xs mt-4">
-          <Link href="/" className="hover:text-slate-300 transition-colors">← Back to home</Link>
-        </p>
       </div>
-    </div>
+    </BulletinShell>
   );
 }

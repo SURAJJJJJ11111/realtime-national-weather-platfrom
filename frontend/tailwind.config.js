@@ -7,16 +7,20 @@ module.exports = {
   ],
   theme: {
     extend: {
-      colors: {
-        navy: {
-          DEFAULT: "#0f172a",
-          800: "#1e293b",
-          700: "#334155",
-        },
-        accent: {
-          DEFAULT: "#3b82f6",
-          hover: "#2563eb",
-        },
+      fontFamily: {
+        serif: ["var(--font-serif)", "var(--font-devanagari)", "Georgia", "serif"],
+        label: ["var(--font-label)", "sans-serif"],
+        mono: ["var(--font-mono)", "monospace"],
+      },
+      borderRadius: {
+        none: "0px",
+        sm: "0px",
+        DEFAULT: "0px",
+        md: "0px",
+        lg: "0px",
+        xl: "0px",
+        "2xl": "0px",
+        full: "0px",
       },
     },
   },
