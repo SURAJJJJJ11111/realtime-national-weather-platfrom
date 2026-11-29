@@ -1,0 +1,71 @@
+{
+  "generated_at": "2026-11-29T09:28:34.000100+00:00",
+  "machine_specs": {
+    "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "processor": "",
+    "python_version": "3.11.18",
+    "cpu_count": 16
+  },
+  "load_tests": [
+    {
+      "target_rate_msg_s": 10,
+      "duration_sec": 10,
+      "sent_count": 100,
+      "error_count": 0,
+      "loss_pct": 0.0,
+      "achieved_throughput_msg_s": 10.0,
+      "produce_latency_ms": {
+        "p50": 3.42,
+        "p95": 6.06,
+        "p99": 20.94
+      },
+      "cpu_pct_mean": null,
+      "mem_pct_mean": null
+    },
+    {
+      "target_rate_msg_s": 50,
+      "duration_sec": 10,
+      "sent_count": 500,
+      "error_count": 0,
+      "loss_pct": 0.0,
+      "achieved_throughput_msg_s": 50.0,
+      "produce_latency_ms": {
+        "p50": 2.78,
+        "p95": 3.64,
+        "p99": 4.44
+      },
+      "cpu_pct_mean": null,
+      "mem_pct_mean": null
+    },
+    {
+      "target_rate_msg_s": 100,
+      "duration_sec": 10,
+      "sent_count": 1000,
+      "error_count": 0,
+      "loss_pct": 0.0,
+      "achieved_throughput_msg_s": 100.0,
+      "produce_latency_ms": {
+        "p50": 2.48,
+        "p95": 3.19,
+        "p99": 3.64
+      },
+      "cpu_pct_mean": null,
+      "mem_pct_mean": null
+    },
+    {
+      "target_rate_msg_s": 200,
+      "duration_sec": 10,
+      "sent_count": 2000,
+      "error_count": 0,
+      "loss_pct": 0.0,
+      "achieved_throughput_msg_s": 200.0,
+      "produce_latency_ms": {
+        "p50": 1.99,
+        "p95": 2.85,
+        "p99": 3.35
+      },
+      "cpu_pct_mean": null,
+      "mem_pct_mean": null
+    }
+  ]
+}
