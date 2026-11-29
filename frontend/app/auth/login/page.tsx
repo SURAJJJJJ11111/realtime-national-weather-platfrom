@@ -19,14 +19,14 @@ export default function LoginPage() {
       const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ email, password }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.detail ?? "Invalid email or password");
       }
-      const data = await res.json();
-      localStorage.setItem("nwip_token", data.access_token);
+      await res.json();
       window.location.href = "/admin";
     } catch (err: any) {
       setError(err.message ?? "Login failed");

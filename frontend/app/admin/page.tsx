@@ -8,18 +8,21 @@ import {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-function authHeaders(): Record<string, string> {
-  const token = typeof window !== "undefined" ? localStorage.getItem("nwip_token") : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+function getCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(^| )${name}=([^;]+)`));
+  return match ? decodeURIComponent(match[2]) : null;
 }
 
 async function apiFetch(path: string, opts: RequestInit = {}) {
   try {
+    const method = (opts.method ?? "GET").toUpperCase();
+    const csrf = ["POST", "PUT", "PATCH", "DELETE"].includes(method) ? getCookie("nwip_csrf") : null;
     const headers: Record<string, string> = {
-      ...authHeaders(),
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       ...((opts.headers as Record<string, string>) ?? {}),
     };
-    const r = await fetch(`${API_BASE}/api/v1${path}`, { ...opts, headers });
+    const r = await fetch(`${API_BASE}/api/v1${path}`, { ...opts, credentials: "include", headers });
     if (r.status === 401) { window.location.href = "/auth/login"; return null; }
     return r.ok ? r.json() : null;
   } catch { return null; }
@@ -81,8 +84,8 @@ export default function AdminPage() {
     }
   }
 
-  function logout() {
-    localStorage.removeItem("nwip_token");
+  async function logout() {
+    await apiFetch("/auth/logout", { method: "POST" });
     window.location.href = "/auth/login";
   }
 

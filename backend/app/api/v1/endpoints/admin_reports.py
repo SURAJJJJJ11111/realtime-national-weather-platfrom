@@ -11,6 +11,7 @@ from sqlalchemy import desc
 
 from app.database.session import get_db
 from app.models.weather_report import WeatherReport
+from app.models.weather_event import WeatherEvent
 from app.models.audit_log import AuditLog
 from app.models.station import Station
 from app.core.security import require_moderator, require_admin
@@ -97,6 +98,40 @@ def review_report(
         reviewer=str(current_user.id),
     )
     return {"report_id": str(report_id), "new_status": status_map[action], "action": action}
+
+
+@router.patch("/events/{event_id}/review", summary="Approve or reject a high-severity event [moderator+]")
+def review_event(
+    event_id: uuid.UUID,
+    action: str = Query(..., description="accept | reject | flag"),
+    note: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_moderator),
+):
+    if action not in ("accept", "reject", "flag"):
+        raise HTTPException(status_code=422, detail="Action must be accept, reject, or flag")
+
+    event = db.query(WeatherEvent).filter(WeatherEvent.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Weather event not found")
+
+    status_map = {"accept": "accepted", "reject": "rejected", "flag": "flagged"}
+    event.verification_status = status_map[action]
+    event.updated_at = datetime.now(timezone.utc)
+
+    log = AuditLog(
+        actor_id=current_user.id,
+        actor_role=current_user.role.value,
+        action=f"event.{action}",
+        target_type="weather_event",
+        target_id=str(event_id),
+        detail={"note": note, "new_status": status_map[action], "severity": event.severity},
+    )
+    db.add(log)
+    db.commit()
+
+    logger.info("admin.event_reviewed", event_id=str(event_id), action=action, reviewer=str(current_user.id))
+    return {"event_id": str(event_id), "new_status": status_map[action], "action": action}
 
 
 @router.get("/stations/health", summary="Station health overview [moderator+]")

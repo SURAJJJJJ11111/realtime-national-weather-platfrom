@@ -38,8 +38,12 @@ sentence-transformers==3.3.1
 pgvector==0.3.6
 joblib==1.4.2
 
-# Caching
+# Caching & Rate Limiting
 redis==5.2.1
+slowapi==0.1.9
+
+# Image Processing (EXIF stripping)
+Pillow==11.0.0
 
 # Scheduling
 apscheduler==3.10.4

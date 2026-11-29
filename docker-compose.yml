@@ -75,9 +75,12 @@ services:
     container_name: nwip_mosquitto
     ports:
       - "1883:1883"
+      - "8883:8883"
       - "9001:9001"
     volumes:
       - ./infrastructure/docker/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./infrastructure/docker/passwd:/mosquitto/config/passwd
+      - ./infrastructure/docker/certs:/mosquitto/certs:ro
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log
     networks:
@@ -183,8 +186,13 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       MQTT_HOST: mosquitto
+      MQTT_PORT: 8883
+      MQTT_USERNAME: ${MQTT_BRIDGE_USER:-nwip_bridge}
+      MQTT_PASSWORD: ${MQTT_BRIDGE_PASS:-NwipBridgePass123!}
+      MQTT_TLS_CA: /certs/ca.crt
     volumes:
       - ./data-pipeline:/app
+      - ./infrastructure/docker/certs:/certs:ro
     command: python consumers/mqtt_kafka_bridge.py
     networks:
       - nwip_net

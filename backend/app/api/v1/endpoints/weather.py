@@ -6,7 +6,7 @@ import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, or_, and_
 
 from app.database.session import get_db
 from app.models.weather_event import WeatherEvent
@@ -38,7 +38,9 @@ def list_events(
     min_severity: Optional[int] = Query(None, ge=1, le=5),
     db: Session = Depends(get_db),
 ):
-    query = db.query(WeatherEvent)
+    query = db.query(WeatherEvent).filter(
+        or_(WeatherEvent.severity < 4, WeatherEvent.verification_status == "accepted")
+    )
 
     if state:
         query = query.filter(WeatherEvent.state.ilike(f"%{state}%"))
@@ -60,7 +62,14 @@ def list_events(
 
 @router.get("/events/{event_id}", response_model=WeatherEventOut, summary="Get event by ID")
 def get_event(event_id: uuid.UUID, db: Session = Depends(get_db)):
-    event = db.query(WeatherEvent).filter(WeatherEvent.id == event_id).first()
+    event = (
+        db.query(WeatherEvent)
+        .filter(
+            WeatherEvent.id == event_id,
+            or_(WeatherEvent.severity < 4, WeatherEvent.verification_status == "accepted"),
+        )
+        .first()
+    )
     if not event:
         raise HTTPException(status_code=404, detail="Weather event not found")
     return event

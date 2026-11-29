@@ -1,8 +1,9 @@
 """
 Authentication endpoints — register, login, get current user.
 """
+import secrets
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Response, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -65,9 +66,9 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
 @router.post(
     "/login",
     response_model=Token,
-    summary="Login and obtain a JWT access token",
+    summary="Login and set httpOnly session cookie + CSRF token",
 )
-def login(payload: UserLogin, db: Session = Depends(get_db)):
+def login(payload: UserLogin, response: Response, db: Session = Depends(get_db)):
     user = authenticate_user(db, payload.email, payload.password)
     if not user:
         raise HTTPException(
@@ -90,8 +91,46 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
         data={"sub": str(user.id), "role": user.role.value},
         expires_delta=timedelta(seconds=expire_seconds),
     )
+    csrf_token = secrets.token_urlsafe(32)
+    is_prod = settings.APP_ENV == "production"
+
+    response.set_cookie(
+        key="nwip_token",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_prod,
+        path="/",
+        max_age=expire_seconds,
+    )
+    response.set_cookie(
+        key="nwip_csrf",
+        value=csrf_token,
+        httponly=False,
+        samesite="lax",
+        secure=is_prod,
+        path="/",
+        max_age=expire_seconds,
+    )
     logger.info("user.login", user_id=str(user.id), role=user.role.value)
     return Token(access_token=token, token_type="bearer", expires_in=expire_seconds)
+
+
+@router.get(
+    "/csrf-token",
+    summary="Issue a fresh CSRF token cookie",
+)
+def get_csrf_token(response: Response):
+    csrf_token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        key="nwip_csrf",
+        value=csrf_token,
+        httponly=False,
+        samesite="lax",
+        secure=(settings.APP_ENV == "production"),
+        path="/",
+    )
+    return {"csrf_token": csrf_token}
 
 
 @router.get(
@@ -105,10 +144,10 @@ def me(current_user: User = Depends(get_current_user)):
 
 @router.post(
     "/logout",
-    summary="Logout (client-side token invalidation)",
+    summary="Logout and clear session cookies",
 )
-def logout(current_user: User = Depends(get_current_user)):
-    # JWT is stateless; client must discard the token.
-    # Phase 7 can add a Redis token blacklist if needed.
+def logout(response: Response, current_user: User = Depends(get_current_user)):
+    response.delete_cookie("nwip_token", path="/")
+    response.delete_cookie("nwip_csrf", path="/")
     logger.info("user.logout", user_id=str(current_user.id))
-    return {"message": "Logged out successfully. Please discard your token."}
+    return {"message": "Logged out successfully."}

@@ -2,14 +2,18 @@
 Reports endpoint — citizen report submission and retrieval.
 Phase 3 will wire this into the Kafka pipeline.
 """
+import io
 import math
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
+from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.database.session import get_db
 from app.models.weather_report import WeatherReport, SourceType
 from app.schemas.report import ReportOut, ReportList
@@ -20,6 +24,42 @@ import structlog
 router = APIRouter()
 logger = structlog.get_logger()
 
+ALLOWED_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", "/app/uploads")
+
+
+def _strip_exif_and_save(raw_bytes: bytes, content_type: str) -> str:
+    """Validate image, strip EXIF/GPS metadata, save to disk, and return relative URL."""
+    ext = ALLOWED_IMAGE_TYPES.get(content_type)
+    if not ext:
+        raise HTTPException(status_code=422, detail="Unsupported image type. Allowed: JPEG, PNG, WebP.")
+
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(raw_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Uploaded photo exceeds {settings.MAX_UPLOAD_SIZE_MB} MB limit.",
+        )
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    filename = f"{uuid.uuid4().hex}.{ext}"
+    dest = os.path.join(UPLOAD_DIR, filename)
+
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            # Create a fresh image without EXIF / GPS / IPTC / XMP metadata
+            clean = Image.new(img.mode, img.size)
+            clean.putdata(list(img.getdata()))
+            save_fmt = "JPEG" if ext == "jpg" else ext.upper()
+            clean.save(dest, format=save_fmt)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid image file: {exc}")
+
+    return f"/uploads/{filename}"
+
 
 @router.post(
     "",
@@ -27,7 +67,9 @@ logger = structlog.get_logger()
     status_code=status.HTTP_201_CREATED,
     summary="Submit a citizen weather report",
 )
+@limiter.limit("10/minute")
 async def submit_report(
+    request: Request,
     title: str = Form(...),
     description: str = Form(...),
     state: str = Form(...),
@@ -62,6 +104,12 @@ async def submit_report(
         except ValueError:
             pass
 
+    # Validate and strip EXIF/GPS from uploaded photo if present
+    photo_url = None
+    if photo is not None and photo.filename:
+        raw_bytes = await photo.read()
+        photo_url = _strip_exif_and_save(raw_bytes, photo.content_type or "")
+
     report = WeatherReport(
         title=title.strip(),
         description=description.strip(),
@@ -71,6 +119,7 @@ async def submit_report(
         city=city,
         latitude=latitude,
         longitude=longitude,
+        photo_url=photo_url,
         source_type=SourceType.citizen,
         reported_at=parsed_time or datetime.now(timezone.utc),
         verification_status="pending",

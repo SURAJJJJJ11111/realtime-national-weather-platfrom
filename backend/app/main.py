@@ -1,13 +1,16 @@
 import asyncio
+import hmac
 from datetime import datetime, timedelta, timezone
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import structlog
 
 from app.core.config import settings
 from app.core.logging import setup_logging
+from app.core.rate_limit import limiter
 from app.api.v1.router import api_router
 from app.api.v1.endpoints.ws import start_redis_ws_subscriber
 
@@ -46,6 +49,35 @@ def expire_stale_events() -> int:
         db.close()
 
 
+def purge_consolidated_reports() -> int:
+    """Retention job: remove raw WeatherReports consolidated into events after REPORT_RETENTION_DAYS."""
+    from app.database.session import SessionLocal
+    from app.models.weather_report import WeatherReport
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.REPORT_RETENTION_DAYS)
+    db = SessionLocal()
+    try:
+        deleted = (
+            db.query(WeatherReport)
+            .filter(
+                WeatherReport.is_processed == True,
+                WeatherReport.event_id != None,
+                WeatherReport.created_at < cutoff,
+            )
+            .delete(synchronize_session=False)
+        )
+        db.commit()
+        if deleted:
+            logger.info("Purged consolidated raw reports", count=deleted)
+        return deleted
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Retention job failed", error=str(exc))
+        return 0
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
@@ -60,6 +92,7 @@ async def lifespan(app: FastAPI):
         from apscheduler.schedulers.background import BackgroundScheduler
         scheduler = BackgroundScheduler()
         scheduler.add_job(expire_stale_events, "interval", minutes=15, id="expire_stale_events")
+        scheduler.add_job(purge_consolidated_reports, "interval", hours=24, id="purge_consolidated_reports")
         scheduler.start()
     except Exception as exc:
         logger.warning("Could not start APScheduler", error=str(exc))
@@ -88,6 +121,31 @@ app = FastAPI(
     redoc_url=f"{settings.API_V1_PREFIX}/redoc",
     lifespan=lifespan,
 )
+
+# ── Rate limiter state & handler ────────────────────────────────────────────
+app.state.limiter = limiter
+try:
+    from slowapi import _rate_limit_exceeded_handler
+    from slowapi.errors import RateLimitExceeded
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+except ImportError:
+    pass
+
+
+# ── CSRF Protection Middleware ──────────────────────────────────────────────
+@app.middleware("http")
+async def csrf_protect_middleware(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        has_cookie_auth = bool(request.cookies.get("nwip_token"))
+        has_bearer_auth = request.headers.get("Authorization", "").startswith("Bearer ")
+        path = request.url.path
+        if has_cookie_auth and not has_bearer_auth and not path.endswith(("/auth/login", "/auth/register")):
+            csrf_cookie = request.cookies.get("nwip_csrf", "")
+            csrf_header = request.headers.get("X-CSRF-Token", "")
+            if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+                return JSONResponse(status_code=403, content={"detail": "CSRF token missing or invalid"})
+    return await call_next(request)
+
 
 # ── Middleware ──────────────────────────────────────────────────────────────
 app.add_middleware(

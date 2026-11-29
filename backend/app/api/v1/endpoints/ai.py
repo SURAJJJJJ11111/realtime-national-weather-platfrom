@@ -12,8 +12,9 @@ import logging
 from typing import Optional
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from app.core.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -91,7 +92,8 @@ class DuplicateResponse(BaseModel):
     response_model=ClassifyResponse,
     summary="Classify a weather report into one of 7 event categories",
 )
-def classify_report(payload: ClassifyRequest):
+@limiter.limit("30/minute")
+def classify_report(request: Request, payload: ClassifyRequest):
     """
     Run the trained TF-IDF + LogisticRegression classifier on the given
     description and return the predicted category and confidence score.
@@ -125,7 +127,8 @@ def classify_report(payload: ClassifyRequest):
     response_model=VerifyResponse,
     summary="Compute a credibility score for an incoming weather report",
 )
-def verify_report(payload: VerifyRequest):
+@limiter.limit("30/minute")
+def verify_report(request: Request, payload: VerifyRequest):
     """
     Run the credibility verification engine on the submitted report fields.
     Returns four sub-scores, a combined credibility score, and a human-readable
@@ -170,7 +173,8 @@ def verify_report(payload: VerifyRequest):
     response_model=DuplicateResponse,
     summary="Check whether two reports likely describe the same weather event",
 )
-def detect_duplicates(payload: DuplicateRequest):
+@limiter.limit("30/minute")
+def detect_duplicates(request: Request, payload: DuplicateRequest):
     """
     Use Sentence Transformers (all-MiniLM-L6-v2) + geographic distance + time
     delta to determine whether two reports are plausible duplicates.

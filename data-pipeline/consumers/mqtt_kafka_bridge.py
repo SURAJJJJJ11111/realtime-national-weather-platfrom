@@ -36,11 +36,47 @@ logger = logging.getLogger("mqtt_kafka_bridge")
 
 MQTT_HOST = os.getenv("MQTT_HOST", "localhost")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
+MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+MQTT_TLS_CA = os.getenv("MQTT_TLS_CA")
 KAFKA_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 MQTT_TOPIC = "weather/station/+"
 KAFKA_TOPIC = "weather.sensor"
 
+SENSOR_RANGES = {
+    "temperature": (-30.0, 60.0),
+    "humidity": (0.0, 100.0),
+    "pressure": (800.0, 1100.0),
+    "wind_speed": (0.0, 350.0),
+    "rain_mm": (0.0, 500.0),
+}
+
 _running = True
+
+
+def validate_sensor_payload(payload: dict) -> tuple[bool, str]:
+    """Validate required schema and physical sensor ranges before forwarding to Kafka."""
+    if not isinstance(payload, dict):
+        return False, "Payload must be a JSON object"
+    station_id = payload.get("station_id")
+    if not station_id or not isinstance(station_id, str) or len(station_id) > 50:
+        return False, "Missing or invalid station_id"
+
+    has_metric = False
+    for field, (lo, hi) in SENSOR_RANGES.items():
+        if field in payload and payload[field] is not None:
+            has_metric = True
+            try:
+                val = float(payload[field])
+            except (TypeError, ValueError):
+                return False, f"Non-numeric value for {field}"
+            if not (lo <= val <= hi):
+                return False, f"Out-of-range {field}={val} (allowed [{lo}, {hi}])"
+
+    if not has_metric and "rain" not in payload:
+        return False, "Payload contains no sensor measurements"
+
+    return True, "ok"
 
 
 def on_connect(client, userdata, flags, rc):
@@ -57,6 +93,10 @@ def on_message(client, userdata, msg):
     try:
         payload_str = msg.payload.decode("utf-8")
         payload = json.loads(payload_str)
+        ok, reason = validate_sensor_payload(payload)
+        if not ok:
+            logger.warning("Rejected invalid MQTT message from %s: %s", msg.topic, reason)
+            return
         logger.debug("MQTT message from %s: %s", msg.topic, payload_str[:120])
         producer.send(KAFKA_TOPIC, payload)
         logger.info("Forwarded station=%s to Kafka %s", payload.get("station_id", "?"), KAFKA_TOPIC)
@@ -87,6 +127,10 @@ def run():
     producer = NWIPProducer(bootstrap_servers=KAFKA_SERVERS)
 
     client = mqtt.Client(userdata={"producer": producer})
+    if MQTT_USERNAME and MQTT_PASSWORD:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+    if MQTT_TLS_CA and os.path.exists(MQTT_TLS_CA):
+        client.tls_set(ca_certs=MQTT_TLS_CA)
     client.on_connect = on_connect
     client.on_message = on_message
     client.on_disconnect = on_disconnect

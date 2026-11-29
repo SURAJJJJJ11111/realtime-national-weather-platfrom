@@ -43,8 +43,9 @@ class Settings(BaseSettings):
     # Upload
     MAX_UPLOAD_SIZE_MB: int = 10
 
-    # Alert / Event policy
+    # Alert / Event / Retention policy
     ALERT_EXPIRY_HOURS: int = 6
+    REPORT_RETENTION_DAYS: int = 30
 
     # AI
     CLASSIFICATION_MODEL_PATH: str = "ai-engine/trained_models/classifier_v1.joblib"
