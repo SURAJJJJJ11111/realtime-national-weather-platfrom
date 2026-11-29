@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import BulletinShell from "@/components/bulletin/BulletinShell";
-import type { MapEventItem, MapStationItem } from "@/components/map/MapContent";
+import type { MapApiReadingItem, MapEventItem, MapStationItem } from "@/components/map/MapContent";
 import { formatDateBulletin } from "@/lib/bulletin";
 
 const MapContent = dynamic(() => import("@/components/map/MapContent"), { ssr: false });
@@ -13,6 +13,7 @@ const CATEGORIES = ["", "Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", 
 export default function MapPage() {
   const [events, setEvents] = useState<MapEventItem[]>([]);
   const [stations, setStations] = useState<MapStationItem[]>([]);
+  const [apiReadings, setApiReadings] = useState<MapApiReadingItem[]>([]);
   const [category, setCategory] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -20,10 +21,12 @@ export default function MapPage() {
     Promise.all([
       fetch(`${API_BASE}/api/v1/weather/events?page_size=200`).then((r) => (r.ok ? r.json() : null)),
       fetch(`${API_BASE}/api/v1/stations`).then((r) => (r.ok ? r.json() : null)),
+      fetch(`${API_BASE}/api/v1/weather/api-readings`).then((r) => (r.ok ? r.json() : null)),
     ])
-      .then(([ev, st]) => {
+      .then(([ev, st, api]) => {
         if (ev?.items) setEvents(ev.items);
         if (st?.stations) setStations(st.stations);
+        if (api?.readings) setApiReadings(api.readings);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -60,6 +63,7 @@ export default function MapPage() {
       <MapContent
         events={events}
         stations={stations}
+        apiReadings={apiReadings}
         selectedCategory={category}
         heightClass="h-[520px] lg:h-[640px]"
       />

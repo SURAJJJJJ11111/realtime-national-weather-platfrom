@@ -31,39 +31,44 @@ export interface MapStationItem {
   wind_speed?: number | null;
 }
 
+export interface MapApiReadingItem {
+  id: string;
+  provider: string;
+  city: string | null;
+  state: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  temperature: number | null;
+  humidity: number | null;
+  pressure: number | null;
+  wind_speed: number | null;
+  weather_condition: string | null;
+  recorded_at: string | null;
+}
+
 interface MapContentProps {
   events: MapEventItem[];
   stations?: MapStationItem[];
+  apiReadings?: MapApiReadingItem[];
   selectedCategory?: string;
   heightClass?: string;
 }
 
-// Simplified India coastline & border coordinates [lat, lon] for paper synoptic chart
-const INDIA_OUTLINE: [number, number][] = [
-  [35.5, 74.5], [35.0, 77.8], [32.7, 79.0], [31.1, 78.9], [30.1, 80.3],
-  [28.8, 80.1], [27.5, 83.2], [26.8, 87.9], [27.9, 88.9], [27.3, 91.6],
-  [28.2, 95.8], [27.1, 97.1], [24.5, 94.3], [22.1, 92.9], [23.8, 91.2],
-  [25.1, 89.8], [22.2, 89.0], [21.6, 87.5], [19.8, 85.9], [17.7, 83.3],
-  [15.8, 80.9], [13.1, 80.3], [10.3, 79.9], [8.1, 77.5], [9.9, 76.2],
-  [12.9, 74.8], [15.4, 73.8], [19.1, 72.8], [21.1, 72.6], [20.7, 70.9],
-  [22.4, 69.0], [23.7, 68.5], [24.7, 71.0], [26.8, 70.2], [29.9, 73.9],
-  [32.4, 74.6], [35.5, 74.5],
-];
-
-const REFERENCE_CITIES: { name: string; lat: number; lon: number }[] = [
-  { name: "DELHI", lat: 28.61, lon: 77.21 },
-  { name: "MUMBAI", lat: 19.08, lon: 72.88 },
-  { name: "CHENNAI", lat: 13.08, lon: 80.27 },
-  { name: "KOLKATA", lat: 22.57, lon: 88.36 },
-  { name: "BENGALURU", lat: 12.97, lon: 77.59 },
-  { name: "HYDERABAD", lat: 17.39, lon: 78.49 },
-  { name: "AHMEDABAD", lat: 23.02, lon: 72.57 },
-  { name: "JAIPUR", lat: 26.91, lon: 75.79 },
+const REFERENCE_CITIES: { name: string; lat: number; lon: number; anchor: [number, number] }[] = [
+  { name: "DELHI", lat: 28.61, lon: 77.21, anchor: [-6, 6] },
+  { name: "MUMBAI", lat: 19.08, lon: 72.88, anchor: [48, 6] },
+  { name: "CHENNAI", lat: 13.08, lon: 80.27, anchor: [-6, 6] },
+  { name: "KOLKATA", lat: 22.57, lon: 88.36, anchor: [-6, 6] },
+  { name: "BENGALURU", lat: 12.97, lon: 77.59, anchor: [66, 6] },
+  { name: "HYDERABAD", lat: 17.39, lon: 78.49, anchor: [-6, 6] },
+  { name: "AHMEDABAD", lat: 23.02, lon: 72.57, anchor: [64, 6] },
+  { name: "JAIPUR", lat: 26.91, lon: 75.79, anchor: [46, 6] },
 ];
 
 export default function MapContent({
   events,
   stations = [],
+  apiReadings = [],
   selectedCategory = "",
   heightClass = "h-[460px] lg:h-[540px]",
 }: MapContentProps) {
@@ -75,16 +80,17 @@ export default function MapContent({
     if (!mapRef.current) return;
     let cancelled = false;
 
-    import("leaflet").then((L) => {
+    Promise.all([
+      import("leaflet"),
+      fetch("/geo/south_asia.geojson").then((r) => (r.ok ? r.json() : null)),
+    ]).then(([L, geojson]) => {
       if (cancelled || !mapRef.current) return;
 
       const container = mapRef.current as any;
-      if (container._leaflet_id || mapInstance.current) {
-        return;
-      }
+      if (container._leaflet_id || mapInstance.current) return;
 
       const map = L.map(mapRef.current, {
-        center: [22.2, 82.0],
+        center: [22.2, 81.5],
         zoom: 4.5,
         zoomSnap: 0.5,
         minZoom: 4,
@@ -99,10 +105,10 @@ export default function MapContent({
       const gratGroup = L.layerGroup().addTo(map);
       for (let lat = 8; lat <= 36; lat += 4) {
         L.polyline(
-          [[lat, 66], [lat, 99]],
-          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.6, interactive: false }
+          [[lat, 64], [lat, 100]],
+          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.55, interactive: false }
         ).addTo(gratGroup);
-        L.marker([lat, 66.4], {
+        L.marker([lat, 65.5], {
           interactive: false,
           icon: L.divIcon({
             className: "",
@@ -112,10 +118,10 @@ export default function MapContent({
       }
       for (let lon = 68; lon <= 96; lon += 4) {
         L.polyline(
-          [[6, lon], [37, lon]],
-          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.6, interactive: false }
+          [[5, lon], [38, lon]],
+          { color: "#8A8676", weight: 0.5, dashArray: "2 4", opacity: 0.55, interactive: false }
         ).addTo(gratGroup);
-        L.marker([6.6, lon], {
+        L.marker([6.2, lon], {
           interactive: false,
           icon: L.divIcon({
             className: "",
@@ -124,14 +130,29 @@ export default function MapContent({
         }).addTo(gratGroup);
       }
 
-      // Custom paper landmass polygon
-      L.polygon(INDIA_OUTLINE, {
-        color: "#8A8676",
-        weight: 1.2,
-        fillColor: "#F2EEE3",
-        fillOpacity: 1,
-        interactive: false,
-      }).addTo(map);
+      // Natural Earth 50m South Asia GeoJSON basemap
+      if (geojson) {
+        L.geoJSON(geojson, {
+          interactive: false,
+          style: (feature: any) => {
+            const isIndia = feature?.properties?.iso === "IND";
+            return isIndia
+              ? {
+                  color: "#1A1A17",
+                  weight: 1.15,
+                  fillColor: "#F2EEE3",
+                  fillOpacity: 1,
+                }
+              : {
+                  color: "#8A8676",
+                  weight: 0.75,
+                  dashArray: "3 3",
+                  fillColor: "#E9E4D6",
+                  fillOpacity: 0.85,
+                };
+          },
+        }).addTo(map);
+      }
 
       // Reference city labels in Archivo Narrow
       for (const c of REFERENCE_CITIES) {
@@ -139,9 +160,9 @@ export default function MapContent({
           interactive: false,
           icon: L.divIcon({
             className: "",
-            iconSize: [80, 14],
-            iconAnchor: [-4, 7],
-            html: `<span style="font-family:var(--font-label),sans-serif;font-size:10px;letter-spacing:0.06em;color:#4A4A42;">${c.name}</span>`,
+            iconSize: [72, 12],
+            iconAnchor: c.anchor,
+            html: `<span style="font-family:var(--font-label),sans-serif;font-size:9px;letter-spacing:0.06em;color:#4A4A42;white-space:nowrap;">${c.name}</span>`,
           }),
         }).addTo(map);
       }
@@ -164,34 +185,54 @@ export default function MapContent({
     if (!map || !mapReady) return;
 
     import("leaflet").then((L) => {
-      // Clear previous dynamic overlay layers
       map.eachLayer((layer: any) => {
-        if (layer.options?.pane === "markerPane" || layer.options?.className === "nwip-dynamic") {
-          if (layer.options?.className === "nwip-dynamic" || layer._icon) {
-            // Keep graticule/city static markers by checking custom option
-            if (layer.options?.isDynamic) {
-              map.removeLayer(layer);
-            }
-          }
+        if (layer.options?.isDynamic) {
+          map.removeLayer(layer);
         }
       });
 
-      // Optional temperature isolines in --iso (#2B5C8A) ONLY if >= 3 stations report temperature
-      const tempStations = stations.filter(
-        (s) => typeof s.temperature === "number" && !Number.isNaN(s.temperature)
+      // Plot real OpenWeatherMap API temperature readings + optional --iso isotherm line
+      const validApi = apiReadings.filter(
+        (r) => r.latitude != null && r.longitude != null && typeof r.temperature === "number"
       );
-      if (tempStations.length >= 3) {
-        const sorted = [...tempStations].sort((a, b) => a.longitude - b.longitude);
-        const isoCoords = sorted.map((s) => [s.latitude, s.longitude] as [number, number]);
-        L.polyline(isoCoords, {
-          color: "#2B5C8A",
-          weight: 1,
-          dashArray: "4 3",
-          opacity: 0.85,
-          interactive: false,
-          className: "nwip-dynamic",
+      if (validApi.length >= 3) {
+        const sorted = [...validApi].sort((a, b) => (a.longitude ?? 0) - (b.longitude ?? 0));
+        L.polyline(
+          sorted.map((r) => [r.latitude!, r.longitude!] as [number, number]),
+          {
+            color: "#2B5C8A",
+            weight: 1,
+            dashArray: "4 3",
+            opacity: 0.65,
+            interactive: false,
+            ...({ isDynamic: true } as any),
+          }
+        ).addTo(map);
+      }
+
+      for (const r of validApi) {
+        const marker = L.marker([r.latitude!, r.longitude!], {
           ...({ isDynamic: true } as any),
+          icon: L.divIcon({
+            className: "",
+            iconSize: [34, 14],
+            iconAnchor: [17, 16],
+            html: `<span style="font-family:var(--font-mono),monospace;font-size:10px;font-weight:600;color:#2B5C8A;background:rgba(242,238,227,0.85);padding:0 2px;">${Math.round(r.temperature!)}°</span>`,
+          }),
         }).addTo(map);
+
+        marker.bindPopup(
+          `<div style="font-family:var(--font-serif),serif;font-size:13px;min-width:170px;">
+            <div style="font-family:var(--font-label),sans-serif;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:#2B5C8A;">
+              OPENWEATHERMAP (REAL API)
+            </div>
+            <div style="font-weight:600;margin:2px 0;">${r.city ?? ""}, ${r.state ?? ""}</div>
+            <div style="font-family:var(--font-mono),monospace;font-size:12px;">
+              ${r.temperature?.toFixed(1)}°C · ${r.humidity ?? "—"}% RH · ${r.pressure ?? "—"} hPa
+            </div>
+            <div style="font-size:12px;color:#4A4A42;">${r.weather_condition ?? ""}</div>
+          </div>`
+        );
       }
 
       // Station markers (real = filled dot + stem; simulated = hollow dot + "S")
@@ -270,7 +311,7 @@ export default function MapContent({
         );
       }
     });
-  }, [events, stations, selectedCategory, mapReady]);
+  }, [events, stations, apiReadings, selectedCategory, mapReady]);
 
   return (
     <div className="border border-[var(--rule)] bg-[var(--water)] overflow-hidden relative">

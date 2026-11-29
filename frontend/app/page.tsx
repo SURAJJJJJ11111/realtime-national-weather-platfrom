@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
-import type { MapEventItem, MapStationItem } from "@/components/map/MapContent";
+import type {
+  MapApiReadingItem,
+  MapEventItem,
+  MapStationItem,
+} from "@/components/map/MapContent";
 import {
   formatAge,
   formatDateBulletin,
@@ -18,6 +22,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 export default function HomePage() {
   const [events, setEvents] = useState<MapEventItem[]>([]);
   const [stations, setStations] = useState<MapStationItem[]>([]);
+  const [apiReadings, setApiReadings] = useState<MapApiReadingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [issuedAt, setIssuedAt] = useState<string | null>(null);
 
@@ -25,17 +30,21 @@ export default function HomePage() {
     let active = true;
     async function load() {
       try {
-        const [evRes, stRes] = await Promise.all([
+        const [evRes, stRes, apiRes] = await Promise.all([
           fetch(`${API_BASE}/api/v1/weather/events?page_size=100`).then((r) => (r.ok ? r.json() : null)),
           fetch(`${API_BASE}/api/v1/stations`).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_BASE}/api/v1/weather/api-readings`).then((r) => (r.ok ? r.json() : null)),
         ]);
         if (!active) return;
         const evList: MapEventItem[] = evRes?.items ?? [];
         const stList: MapStationItem[] = stRes?.stations ?? [];
+        const apiList: MapApiReadingItem[] = apiRes?.readings ?? [];
         setEvents(evList);
         setStations(stList);
+        setApiReadings(apiList);
 
         const latestIso =
+          apiList[0]?.recorded_at ??
           evList[0]?.updated_at ??
           stList.find((s) => s.last_seen)?.last_seen ??
           new Date().toISOString();
@@ -71,13 +80,13 @@ export default function HomePage() {
           <div className="section-rule mb-2 flex items-baseline justify-between">
             <span className="font-label text-[var(--ink-2)]">Synoptic Chart</span>
             <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
-              ○ Watch · △ Warning · ■ Critical · ● Real · ○S Simulated
+              ○ Watch · △ Warning · ■ Critical · ● Real · ○S Simulated · <span className="text-[var(--iso)]">27°</span> OWM
             </span>
           </div>
-          <MapContent events={events} stations={stations} />
+          <MapContent events={events} stations={stations} apiReadings={apiReadings} />
           <p className="mt-2 text-sm text-[var(--ink-2)]">
             <span className="font-label text-[var(--ink)] mr-1.5">Fig. 1</span>
-            Active events, {captionDate}, simulated stations hollow<sup>2</sup>.
+            Active events &amp; OpenWeatherMap temperatures, {captionDate}, simulated stations hollow<sup>2</sup>.
           </p>
         </div>
 
@@ -132,11 +141,69 @@ export default function HomePage() {
         </aside>
       </section>
 
+      {/* Live OpenWeatherMap API Observations (Real API Data) */}
+      <section aria-label="Live OpenWeatherMap observations" className="mt-8">
+        <div className="section-rule mb-3 flex items-baseline justify-between">
+          <div>
+            <span className="font-label text-[var(--ink-2)] block">Section II · Real API</span>
+            <h2 className="text-xl font-semibold">Live OpenWeatherMap Observations</h2>
+          </div>
+          <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
+            {apiReadings.length} cities
+          </span>
+        </div>
+
+        {apiReadings.length === 0 ? (
+          <p className="text-sm text-[var(--ink-2)] py-4 border-t border-[var(--rule-muted)]">
+            No live API readings recorded as of {nowIST}.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="bulletin-table">
+              <thead>
+                <tr>
+                  <th>City</th>
+                  <th>State</th>
+                  <th>Temp (°C)</th>
+                  <th>Humidity</th>
+                  <th>Pressure</th>
+                  <th>Wind</th>
+                  <th>Condition</th>
+                  <th>Age</th>
+                </tr>
+              </thead>
+              <tbody>
+                {apiReadings.map((r) => (
+                  <tr key={r.id}>
+                    <td className="font-semibold">{r.city ?? "—"}</td>
+                    <td>{r.state ?? "—"}</td>
+                    <td className="font-mono-tabular font-semibold text-[var(--iso)]">
+                      {r.temperature != null ? r.temperature.toFixed(1) : "—"}
+                    </td>
+                    <td className="font-mono-tabular text-sm">
+                      {r.humidity != null ? `${r.humidity}%` : "—"}
+                    </td>
+                    <td className="font-mono-tabular text-sm">
+                      {r.pressure != null ? `${r.pressure} hPa` : "—"}
+                    </td>
+                    <td className="font-mono-tabular text-sm">
+                      {r.wind_speed != null ? `${r.wind_speed.toFixed(1)} km/h` : "—"}
+                    </td>
+                    <td className="text-sm">{r.weather_condition ?? "—"}</td>
+                    <td className="font-mono-tabular text-sm">{formatAge(r.recorded_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {/* Stations Ruled Table */}
       <section aria-label="Observation stations" className="mt-8">
         <div className="section-rule mb-3 flex items-baseline justify-between">
           <div>
-            <span className="font-label text-[var(--ink-2)] block">Section II</span>
+            <span className="font-label text-[var(--ink-2)] block">Section III · IoT Network</span>
             <h2 className="text-xl font-semibold">Stations</h2>
           </div>
           <Link href="/station" className="font-label">
@@ -150,7 +217,6 @@ export default function HomePage() {
           </p>
         ) : (
           <>
-            {/* Desktop Ruled Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="bulletin-table">
                 <thead>
@@ -184,7 +250,6 @@ export default function HomePage() {
               </table>
             </div>
 
-            {/* Mobile Stacked Definition List */}
             <dl className="md:hidden divide-y divide-[var(--rule-muted)] border-t border-b border-[var(--rule)]">
               {stations.map((s) => (
                 <div key={s.id} className="py-3">

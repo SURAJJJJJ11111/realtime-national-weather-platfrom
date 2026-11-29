@@ -10,6 +10,7 @@ from sqlalchemy import desc, or_, and_
 
 from app.database.session import get_db
 from app.models.weather_event import WeatherEvent
+from app.models.weather_api_reading import WeatherApiReading
 from app.schemas.weather import WeatherEventOut, WeatherEventList
 
 router = APIRouter()
@@ -73,3 +74,40 @@ def get_event(event_id: uuid.UUID, db: Session = Depends(get_db)):
     if not event:
         raise HTTPException(status_code=404, detail="Weather event not found")
     return event
+
+
+@router.get("/api-readings", summary="Latest real weather API readings per city")
+def latest_api_readings(db: Session = Depends(get_db)):
+    """Return the most recent non-simulated API reading per city."""
+    rows = (
+        db.query(WeatherApiReading)
+        .filter(WeatherApiReading.provider != "simulated")
+        .order_by(desc(WeatherApiReading.recorded_at))
+        .limit(100)
+        .all()
+    )
+    seen = set()
+    latest = []
+    for r in rows:
+        key = r.city or ""
+        if key in seen:
+            continue
+        seen.add(key)
+        latest.append({
+            "id": str(r.id),
+            "provider": r.provider,
+            "city": r.city,
+            "state": r.state,
+            "latitude": round(r.latitude, 2) if r.latitude is not None else None,
+            "longitude": round(r.longitude, 2) if r.longitude is not None else None,
+            "temperature": r.temperature,
+            "feels_like": r.feels_like,
+            "humidity": r.humidity,
+            "pressure": r.pressure,
+            "wind_speed": r.wind_speed,
+            "rain_1h": r.rain_1h,
+            "weather_condition": r.weather_condition,
+            "weather_description": r.weather_description,
+            "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+        })
+    return {"readings": latest, "total": len(latest)}
