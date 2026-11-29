@@ -24,6 +24,7 @@ joblib==1.4.2
 
 # Utilities
 redis==5.2.1
+pydantic-settings==2.6.1
 python-dotenv==1.0.1
 structlog==24.4.0
 tenacity==9.0.0

@@ -1,10 +1,10 @@
 """
 WeatherApiReading model — stores readings from external weather API providers.
-One row per API poll per city; never modified after insert.
+Matches the weather_api_readings table in 0001_initial_schema.py.
 """
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Float, DateTime, Boolean
+from sqlalchemy import Column, String, Float, DateTime, Text
 from sqlalchemy.dialects.postgresql import UUID
 from app.database.session import Base
 
@@ -13,31 +13,29 @@ class WeatherApiReading(Base):
     __tablename__ = "weather_api_readings"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # Source metadata
-    source_name = Column(String(100), nullable=False, default="OpenWeatherMap")
-    location_name = Column(String(150), nullable=False)
-    country = Column(String(10), nullable=False, default="IN")
-    latitude = Column(Float, nullable=False)
-    longitude = Column(Float, nullable=False)
-    # Atmospheric readings
-    temperature = Column(Float, nullable=True)      # °C
-    feels_like = Column(Float, nullable=True)       # °C
-    humidity = Column(Float, nullable=True)          # %
-    pressure = Column(Float, nullable=True)          # hPa
-    wind_speed = Column(Float, nullable=True)        # m/s
-    wind_direction = Column(Float, nullable=True)    # degrees
-    precipitation = Column(Float, nullable=True)     # mm
+    provider = Column(String(50), nullable=False, default="openweathermap")
+    city = Column(String(150), nullable=True)
+    state = Column(String(100), nullable=True)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    temperature = Column(Float, nullable=True)
+    feels_like = Column(Float, nullable=True)
+    humidity = Column(Float, nullable=True)
+    pressure = Column(Float, nullable=True)
+    wind_speed = Column(Float, nullable=True)
+    wind_direction = Column(Float, nullable=True)
+    rain_1h = Column(Float, nullable=True)
     weather_condition = Column(String(100), nullable=True)
     weather_description = Column(String(200), nullable=True)
-    # Data provenance
-    is_simulated = Column(Boolean, nullable=False, default=False)
+    icon_code = Column(String(20), nullable=True)
     recorded_at = Column(
         DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
-    created_at = Column(
+    fetched_at = Column(
         DateTime(timezone=True),
-        nullable=False,
+        nullable=True,
         default=lambda: datetime.now(timezone.utc),
     )
+    raw_response = Column(Text, nullable=True)

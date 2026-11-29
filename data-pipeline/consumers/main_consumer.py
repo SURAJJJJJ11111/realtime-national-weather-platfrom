@@ -498,7 +498,7 @@ def handle_api_reading(payload: dict, session) -> bool:
     """Process a weather API reading from weather.api topic."""
     from app.models.weather_api_reading import WeatherApiReading
 
-    location_name = payload.get("location_name", "Unknown")
+    city = payload.get("city") or payload.get("location_name") or "Unknown"
     lat = _safe_float(payload.get("latitude"))
     lon = _safe_float(payload.get("longitude"))
 
@@ -507,9 +507,9 @@ def handle_api_reading(payload: dict, session) -> bool:
         return False
 
     reading = WeatherApiReading(
-        source_name=payload.get("source_name", "OpenWeatherMap"),
-        location_name=location_name,
-        country=payload.get("country", "IN"),
+        provider=payload.get("provider") or payload.get("source_name") or "openweathermap",
+        city=city,
+        state=payload.get("state"),
         latitude=lat,
         longitude=lon,
         temperature=_safe_float(payload.get("temperature")),
@@ -518,15 +518,16 @@ def handle_api_reading(payload: dict, session) -> bool:
         pressure=_safe_float(payload.get("pressure")),
         wind_speed=_safe_float(payload.get("wind_speed")),
         wind_direction=_safe_float(payload.get("wind_direction")),
-        precipitation=_safe_float(payload.get("precipitation")),
+        rain_1h=_safe_float(payload.get("rain_1h") if payload.get("rain_1h") is not None else payload.get("precipitation")),
         weather_condition=payload.get("weather_condition"),
         weather_description=payload.get("weather_description"),
-        is_simulated=payload.get("is_simulated", False),
-        recorded_at=_parse_timestamp(payload.get("timestamp")) or datetime.now(timezone.utc),
+        icon_code=payload.get("icon_code"),
+        recorded_at=_parse_timestamp(payload.get("recorded_at") or payload.get("timestamp")) or datetime.now(timezone.utc),
+        fetched_at=_parse_timestamp(payload.get("fetched_at")) or datetime.now(timezone.utc),
     )
     session.add(reading)
     session.commit()
-    logger.info("API reading saved: %s (simulated=%s)", location_name, reading.is_simulated)
+    logger.info("API reading saved: %s (provider=%s)", city, reading.provider)
     return True
 
 
