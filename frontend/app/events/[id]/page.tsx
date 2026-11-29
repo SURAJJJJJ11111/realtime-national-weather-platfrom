@@ -3,12 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
-import {
-  formatDateBulletin,
-  formatTimeIST,
-  severityClass,
-  severityWord,
-} from "@/lib/bulletin";
+import { formatDateBulletin, formatTimeIST, severityWord } from "@/lib/bulletin";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -55,103 +50,82 @@ export default function EventDetailPage() {
 
   return (
     <BulletinShell issuedAt={event?.updated_at}>
-      <div className="mb-4">
-        <Link href="/events" className="font-label">
-          &larr; Back to Events Register
+      <div className="max-w-3xl space-y-6">
+        <Link href="/events" className="text-xs font-medium text-[#1d4ed8] dark:text-blue-400 hover:underline">
+          &larr; Back to Events
         </Link>
-      </div>
 
-      {loading && <p className="font-label text-[var(--ink-2)]">Updating...</p>}
-
-      {notFound && !loading && (
-        <p className="py-6 border-t border-[var(--rule)] text-sm text-[var(--ink-2)]">
-          Bulletin entry not found as of {formatTimeIST()} IST.
-        </p>
-      )}
-
-      {event && (
-        <article className="max-w-3xl">
-          <div className="section-rule">
-            <span className={`font-label ${severityClass(event.severity)}`}>
-              {severityWord(event.severity)} · {event.category}
-            </span>
-            <h1 className="text-3xl font-bold mt-1 leading-tight">{event.title}</h1>
-            <p className="mt-2 text-lg text-[var(--ink-2)]">
-              {event.description ||
-                `${event.category} event recorded in ${event.city ? `${event.city}, ` : ""}${event.state}.`}
-            </p>
+        {loading && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 animate-pulse space-y-3">
+            <div className="h-6 w-2/3 bg-slate-200 dark:bg-slate-800 rounded" />
+            <div className="h-4 w-full bg-slate-100 dark:bg-slate-800 rounded" />
           </div>
+        )}
 
-          {/* Definition-list specification block */}
-          <dl className="mt-6 border-t-2 border-b border-[var(--rule)] divide-y divide-[var(--rule-muted)]">
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Category</dt>
-              <dd className="col-span-2">{event.category}</dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Severity</dt>
-              <dd className={`col-span-2 ${severityClass(event.severity)}`}>
-                {severityWord(event.severity)} ({event.severity} / 5)
-              </dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Location<sup>1</sup></dt>
-              <dd className="col-span-2 font-mono-tabular text-sm">
-                {[event.city, event.district, event.state].filter(Boolean).join(", ")} (
-                {event.latitude.toFixed(2)}°N, {event.longitude.toFixed(2)}°E)
-              </dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Sources</dt>
-              <dd className="col-span-2 font-mono-tabular text-sm">
-                {event.source_count} independent source type(s) · {event.report_count} total report(s)
-              </dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Verifier Score</dt>
-              <dd className="col-span-2 font-mono-tabular text-sm">
-                {Math.round(event.credibility_score * 100)}% ({event.verification_status})
-              </dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">First Reported</dt>
-              <dd className="col-span-2 font-mono-tabular text-sm">
-                {formatDateBulletin(event.created_at)} · {formatTimeIST(event.created_at)} IST
-              </dd>
-            </div>
-            <div className="py-2.5 grid grid-cols-3 gap-4">
-              <dt className="font-label text-[var(--ink-2)]">Last Evidence</dt>
-              <dd className="col-span-2 font-mono-tabular text-sm">
-                {formatDateBulletin(event.updated_at)} · {formatTimeIST(event.updated_at)} IST
-              </dd>
-            </div>
-          </dl>
+        {notFound && !loading && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 text-sm text-slate-600 dark:text-slate-400">
+            Weather event not found.
+          </div>
+        )}
 
-          {/* Simple dated timeline with rules */}
-          <section className="mt-8">
-            <div className="section-rule mb-3">
-              <span className="font-label text-[var(--ink-2)] block">Chronology</span>
-              <h2 className="text-xl font-semibold">Evidence Timeline</h2>
+        {event && (
+          <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 space-y-6">
+            <div>
+              <span className="inline-flex px-2.5 py-0.5 text-xs font-medium rounded-md border bg-blue-50 text-[#1d4ed8] border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
+                {severityWord(event.severity)} · {event.category}
+              </span>
+              <h1 className="text-2xl font-semibold text-slate-900 dark:text-white mt-2">{event.title}</h1>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                {event.description || "—"}
+              </p>
             </div>
-            <ul className="divide-y divide-[var(--rule-muted)] border-t border-b border-[var(--rule)]">
-              <li className="py-2.5 flex justify-between gap-4">
-                <span>Initial report logged and classified as {event.category}</span>
-                <span className="font-mono-tabular text-xs text-[var(--ink-2)] shrink-0">
-                  {formatDateBulletin(event.created_at)} {formatTimeIST(event.created_at)} IST
-                </span>
-              </li>
-              <li className="py-2.5 flex justify-between gap-4">
-                <span>
-                  Verification status set to <strong>{event.verification_status}</strong> ({event.report_count} report(s))
-                </span>
-                <span className="font-mono-tabular text-xs text-[var(--ink-2)] shrink-0">
-                  {formatDateBulletin(event.updated_at)} {formatTimeIST(event.updated_at)} IST
-                </span>
-              </li>
-            </ul>
-          </section>
-        </article>
-      )}
+
+            <dl className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800 text-sm">
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Category</dt>
+                <dd className="col-span-2 font-medium text-slate-900 dark:text-slate-100">{event.category}</dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Severity</dt>
+                <dd className="col-span-2 font-mono text-slate-900 dark:text-slate-100">
+                  {severityWord(event.severity)} ({event.severity}/5)
+                </dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Location</dt>
+                <dd className="col-span-2 font-mono text-slate-900 dark:text-slate-100">
+                  {[event.city, event.district, event.state].filter(Boolean).join(", ")} (
+                  {event.latitude.toFixed(2)}°N, {event.longitude.toFixed(2)}°E)
+                </dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Sources</dt>
+                <dd className="col-span-2 font-mono text-slate-900 dark:text-slate-100">
+                  {event.source_count} source type(s) · {event.report_count} report(s)
+                </dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Credibility Score</dt>
+                <dd className="col-span-2 font-mono text-slate-900 dark:text-slate-100">
+                  {Math.round(event.credibility_score * 100)}% ({event.verification_status})
+                </dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">First Reported</dt>
+                <dd className="col-span-2 font-mono text-slate-700 dark:text-slate-300">
+                  {formatDateBulletin(event.created_at)} · {formatTimeIST(event.created_at)} IST
+                </dd>
+              </div>
+              <div className="py-3 grid grid-cols-3 gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Last Evidence</dt>
+                <dd className="col-span-2 font-mono text-slate-700 dark:text-slate-300">
+                  {formatDateBulletin(event.updated_at)} · {formatTimeIST(event.updated_at)} IST
+                </dd>
+              </div>
+            </dl>
+          </article>
+        )}
+      </div>
     </BulletinShell>
   );
 }

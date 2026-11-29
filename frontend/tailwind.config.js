@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: "class",
   content: [
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
@@ -8,19 +9,8 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        serif: ["var(--font-serif)", "var(--font-devanagari)", "Georgia", "serif"],
-        label: ["var(--font-label)", "sans-serif"],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "monospace"],
-      },
-      borderRadius: {
-        none: "0px",
-        sm: "0px",
-        DEFAULT: "0px",
-        md: "0px",
-        lg: "0px",
-        xl: "0px",
-        "2xl": "0px",
-        full: "0px",
       },
     },
   },

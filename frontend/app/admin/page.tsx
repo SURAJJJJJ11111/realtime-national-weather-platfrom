@@ -11,7 +11,7 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[2]) : null;
 }
 
-async function apiFetch(path: string, opts: RequestInit = {}) {
+async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T | null> {
   try {
     const method = (opts.method ?? "GET").toUpperCase();
     const csrf = ["POST", "PUT", "PATCH", "DELETE"].includes(method) ? getCookie("nwip_csrf") : null;
@@ -24,7 +24,7 @@ async function apiFetch(path: string, opts: RequestInit = {}) {
       window.location.href = "/auth/login";
       return null;
     }
-    return r.ok ? r.json() : null;
+    return r.ok ? ((await r.json()) as T) : null;
   } catch {
     return null;
   }
@@ -58,8 +58,8 @@ export default function AdminPage() {
   const load = useCallback(async () => {
     setLoading(true);
     const [p, a] = await Promise.all([
-      apiFetch("/admin/reports/pending?page_size=50"),
-      apiFetch("/admin/audit-logs?page_size=25"),
+      apiFetch<{ items?: PendingReport[] }>("/admin/reports/pending?page_size=50"),
+      apiFetch<{ items?: AuditEntry[] }>("/admin/audit-logs?page_size=25"),
     ]);
     if (p?.items) setPending(p.items);
     if (a?.items) setAudit(a.items);
@@ -72,10 +72,11 @@ export default function AdminPage() {
 
   const reviewReport = useCallback(
     async (id: string, action: "accept" | "reject" | "flag") => {
-      const res = await apiFetch(`/admin/reports/${id}/review?action=${action}`, { method: "PATCH" });
+      const res = await apiFetch<Record<string, unknown>>(`/admin/reports/${id}/review?action=${action}`, {
+        method: "PATCH",
+      });
       if (res) {
-        const hhmm = formatTimeIST();
-        setNotice(`Logged to audit trail at ${hhmm}`);
+        setNotice(`Logged to audit trail at ${formatTimeIST()} IST`);
         setPending((prev) => prev.filter((r) => r.id !== id));
         setSelectedIdx((idx) => Math.max(0, idx - 1));
         load();
@@ -106,112 +107,109 @@ export default function AdminPage() {
 
   return (
     <BulletinShell>
-      <div className="section-rule mb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div>
-          <span className="font-label text-[var(--ink-2)] block">Duty Moderator Desk</span>
-          <h1 className="text-2xl font-semibold">Verification &amp; Audit Queue</h1>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
-            [A] Accept  [F] Flag  [R] Reject  [J/K] Next/Prev
-          </span>
-          <button type="button" onClick={logout} className="btn-outline">
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">Moderation &amp; Audit Queue</h1>
+            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+              [A] Accept · [F] Flag · [R] Reject · [J/K] Next/Prev
+            </p>
+          </div>
+          <button type="button" onClick={logout} className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
             Sign Out
           </button>
         </div>
-      </div>
 
-      {notice && (
-        <p role="status" className="font-mono-tabular text-xs border-t border-b border-[var(--rule)] py-1.5 mb-3 text-[var(--ok)]">
-          {notice}
-        </p>
-      )}
-
-      {loading && <p className="font-label text-[var(--ink-2)] mb-2">Updating...</p>}
-
-      {pending.length === 0 && !loading ? (
-        <p className="text-sm text-[var(--ink-2)] py-6 border-t border-[var(--rule)]">
-          No pending reports awaiting moderation as of {formatTimeIST()} IST.
-        </p>
-      ) : (
-        <table className={`bulletin-table mb-10 ${loading ? "opacity-60" : ""}`}>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Report</th>
-              <th>State</th>
-              <th>Category</th>
-              <th>Score</th>
-              <th>Time (IST)</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pending.map((r, idx) => (
-              <tr
-                key={r.id}
-                className={idx === selectedIdx ? "outline outline-1 outline-[var(--ink)]" : ""}
-              >
-                <td className="font-mono-tabular text-xs">{String(idx + 1).padStart(2, "0")}</td>
-                <td>
-                  <div className="font-semibold">{r.title}</div>
-                  <div className="text-xs text-[var(--ink-2)]">{r.description}</div>
-                </td>
-                <td>{r.state}</td>
-                <td className="font-label">{r.category ?? "—"}</td>
-                <td className="font-mono-tabular text-sm">
-                  {r.credibility_score != null ? `${Math.round(r.credibility_score * 100)}%` : "—"}
-                </td>
-                <td className="font-mono-tabular text-xs">{formatTimeIST(r.created_at)}</td>
-                <td className="whitespace-nowrap font-label space-x-2">
-                  <button type="button" onClick={() => reviewReport(r.id, "accept")} className="underline bg-transparent border-0 p-0 cursor-pointer font-label">
-                    Accept
-                  </button>
-                  <button type="button" onClick={() => reviewReport(r.id, "flag")} className="underline bg-transparent border-0 p-0 cursor-pointer font-label text-[var(--warn)]">
-                    Flag
-                  </button>
-                  <button type="button" onClick={() => reviewReport(r.id, "reject")} className="underline bg-transparent border-0 p-0 cursor-pointer font-label text-[var(--alert)]">
-                    Reject
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <section aria-label="Audit trail">
-        <div className="section-rule mb-2">
-          <span className="font-label text-[var(--ink-2)] block">Immutable Record</span>
-          <h2 className="text-xl font-semibold">Recent Audit Trail</h2>
-        </div>
-        {audit.length === 0 ? (
-          <p className="text-sm text-[var(--ink-2)] py-4 border-t border-[var(--rule-muted)]">
-            No audit entries recorded.
+        {notice && (
+          <p role="status" className="px-3 py-2 text-xs font-mono rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+            {notice}
           </p>
-        ) : (
-          <table className="bulletin-table">
-            <thead>
-              <tr>
-                <th>Time (IST)</th>
-                <th>Role</th>
-                <th>Action</th>
-                <th>Target ID</th>
-              </tr>
-            </thead>
-            <tbody>
-              {audit.map((a) => (
-                <tr key={a.id}>
-                  <td className="font-mono-tabular text-xs">{formatTimeIST(a.created_at)}</td>
-                  <td className="font-label">{a.actor_role}</td>
-                  <td className="font-mono-tabular text-xs">{a.action}</td>
-                  <td className="font-mono-tabular text-xs">{a.target_id}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
-      </section>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+          {loading ? (
+            <div className="p-6 space-y-3 animate-pulse">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-10 bg-slate-100 dark:bg-slate-800 rounded" />
+              ))}
+            </div>
+          ) : pending.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+              No pending reports awaiting moderation.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th scope="col" className="py-3 px-4">#</th>
+                    <th scope="col" className="py-3 px-4">Report</th>
+                    <th scope="col" className="py-3 px-4">State</th>
+                    <th scope="col" className="py-3 px-4">Category</th>
+                    <th scope="col" className="py-3 px-4">Score</th>
+                    <th scope="col" className="py-3 px-4">Time</th>
+                    <th scope="col" className="py-3 px-4">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {pending.map((r, idx) => (
+                    <tr key={r.id} className={idx === selectedIdx ? "bg-blue-50/60 dark:bg-blue-950/30" : "hover:bg-slate-50 dark:hover:bg-slate-800/50"}>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500">{String(idx + 1).padStart(2, "0")}</td>
+                      <td className="py-3 px-4">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{r.title}</div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">{r.description}</div>
+                      </td>
+                      <td className="py-3 px-4 text-sm text-slate-700 dark:text-slate-300">{r.state}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">{r.category ?? "—"}</td>
+                      <td className="py-3 px-4 font-mono text-sm">
+                        {r.credibility_score != null ? `${Math.round(r.credibility_score * 100)}%` : "—"}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500">{formatTimeIST(r.created_at)} IST</td>
+                      <td className="py-3 px-4 whitespace-nowrap text-xs font-medium space-x-2">
+                        <button type="button" onClick={() => reviewReport(r.id, "accept")} className="text-[#1d4ed8] dark:text-blue-400 hover:underline">Accept</button>
+                        <button type="button" onClick={() => reviewReport(r.id, "flag")} className="text-amber-600 dark:text-amber-400 hover:underline">Flag</button>
+                        <button type="button" onClick={() => reviewReport(r.id, "reject")} className="text-red-600 dark:text-red-400 hover:underline">Reject</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <section aria-label="Audit log" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Recent Audit Trail</h2>
+          </div>
+          {audit.length === 0 ? (
+            <p className="p-4 text-sm text-slate-500 dark:text-slate-400">No audit entries recorded.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th scope="col" className="py-2.5 px-4">Time</th>
+                    <th scope="col" className="py-2.5 px-4">Role</th>
+                    <th scope="col" className="py-2.5 px-4">Action</th>
+                    <th scope="col" className="py-2.5 px-4">Target ID</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {audit.map((a) => (
+                    <tr key={a.id}>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-500">{formatTimeIST(a.created_at)} IST</td>
+                      <td className="py-2.5 px-4 text-xs uppercase text-slate-600 dark:text-slate-400">{a.actor_role}</td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-900 dark:text-slate-100">{a.action}</td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-500">{a.target_id}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
     </BulletinShell>
   );
 }

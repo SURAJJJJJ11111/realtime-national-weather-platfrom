@@ -5,10 +5,8 @@ import { usePathname } from "next/navigation";
 import {
   LABELS,
   Lang,
-  bulletinNumber,
   formatDateBulletin,
   formatTimeIST,
-  validUntilIST,
 } from "@/lib/bulletin";
 
 interface BulletinShellProps {
@@ -26,17 +24,19 @@ export default function BulletinShell({
 }: BulletinShellProps) {
   const pathname = usePathname();
   const [internalLang, setInternalLang] = useState<Lang>("en");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [dark, setDark] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   const lang = controlledLang ?? internalLang;
 
   useEffect(() => {
     setMounted(true);
-    const savedTheme = localStorage.getItem("nwip_paper_theme");
-    if (savedTheme === "dark" || savedTheme === "light") {
-      setTheme(savedTheme);
-      document.documentElement.setAttribute("data-theme", savedTheme);
+    const savedTheme = localStorage.getItem("nwip_theme");
+    if (savedTheme === "dark") {
+      setDark(true);
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
     }
     const savedLang = localStorage.getItem("nwip_lang");
     if (savedLang === "hi" || savedLang === "en") {
@@ -47,10 +47,10 @@ export default function BulletinShell({
   }, []);
 
   function toggleTheme() {
-    const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    localStorage.setItem("nwip_paper_theme", next);
-    document.documentElement.setAttribute("data-theme", next);
+    const next = !dark;
+    setDark(next);
+    localStorage.setItem("nwip_theme", next ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", next);
   }
 
   function toggleLang() {
@@ -64,70 +64,52 @@ export default function BulletinShell({
   const refIso = issuedAt ?? (mounted ? new Date().toISOString() : "2026-11-29T09:00:00Z");
 
   const navItems = [
-    { href: "/", label: t.navBulletin },
+    { href: "/", label: "Overview" },
     { href: "/events", label: t.navEvents },
     { href: "/alerts", label: t.navAlerts },
-    { href: "/map", label: t.navMap },
+    { href: "/map", label: "Map" },
     { href: "/station", label: t.navStations },
     { href: "/report", label: t.navReport },
     { href: "/admin", label: t.navAdmin },
   ];
 
   return (
-    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-4">
-        {/* Masthead */}
-        <header>
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 pb-3">
-            <div>
-              <p className="font-label text-[var(--ink-2)] mb-1">{t.subtitle}</p>
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
               <Link
                 href="/"
-                className="no-underline hover:underline block font-serif font-bold tracking-[-0.02em] leading-[1.05] text-[36px] sm:text-[46px] lg:text-[52px]"
+                className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white hover:text-[#1d4ed8] dark:hover:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] focus-visible:ring-offset-2 rounded-md"
               >
                 {t.title}
               </Link>
+              <span className="hidden md:inline-flex items-center px-2 py-0.5 text-[11px] font-mono rounded-md bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                {formatDateBulletin(refIso)} · {formatTimeIST(refIso)} IST
+              </span>
             </div>
 
-            <div className="flex flex-col sm:items-end gap-1.5 text-sm">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-xs text-[var(--ink)]">
-                <span className="font-label font-semibold">{bulletinNumber(refIso)}</span>
-                <span>{formatDateBulletin(refIso)}</span>
-                <span>
-                  {t.issued} {formatTimeIST(refIso)} IST / {t.validUntil} {validUntilIST(refIso, 6)} IST
-                </span>
-              </div>
-              <div className="flex items-center gap-3 font-label text-[var(--ink-2)]">
-                <button
-                  type="button"
-                  onClick={toggleLang}
-                  className="underline bg-transparent border-0 p-0 cursor-pointer text-[var(--ink)] font-label"
-                  aria-label="Toggle Hindi or English"
-                >
-                  {lang === "en" ? "हिन्दी" : "English"}
-                </button>
-                <span aria-hidden="true">|</span>
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  className="underline bg-transparent border-0 p-0 cursor-pointer text-[var(--ink)] font-label"
-                  aria-label="Toggle light or dark paper"
-                >
-                  {theme === "light" ? "Dark Paper" : "Light Paper"}
-                </button>
-              </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8]"
+              >
+                {lang === "en" ? "हिन्दी" : "EN"}
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8]"
+              >
+                {dark ? "Light" : "Dark"}
+              </button>
             </div>
           </div>
 
-          {/* Double rule under masthead */}
-          <div className="double-rule" aria-hidden="true" />
-
-          {/* Thin nav row separated by vertical rules */}
-          <nav
-            aria-label="Primary"
-            className="py-2 border-b border-[var(--rule)] flex flex-wrap items-center gap-y-1"
-          >
-            {navItems.map((item, idx) => {
+          <nav aria-label="Primary" className="flex items-center gap-1 overflow-x-auto pb-2.5 -mx-1 px-1">
+            {navItems.map((item) => {
               const active =
                 item.href === "/"
                   ? pathname === "/"
@@ -135,46 +117,36 @@ export default function BulletinShell({
                     (item.href === "/events" && pathname === "/dashboard") ||
                     (item.href === "/station" && pathname === "/analytics");
               return (
-                <React.Fragment key={item.href}>
-                  {idx > 0 && (
-                    <span
-                      aria-hidden="true"
-                      className="mx-2.5 text-[var(--rule-muted)] select-none"
-                    >
-                      |
-                    </span>
-                  )}
-                  <Link
-                    href={item.href}
-                    className={`font-label py-0.5 ${
-                      active
-                        ? "font-bold underline decoration-2 text-[var(--ink)]"
-                        : "text-[var(--ink-2)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    {item.label}
-                  </Link>
-                </React.Fragment>
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`px-3 py-1.5 text-sm font-medium rounded-md whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] ${
+                    active
+                      ? "bg-[#1d4ed8] text-white"
+                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {item.label}
+                </Link>
               );
             })}
           </nav>
-        </header>
+        </div>
+      </header>
 
-        <main className="py-6">{children}</main>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {children}
+      </main>
 
-        {/* Bulletin Footer */}
-        <footer className="mt-10 pt-4 border-t-2 border-[var(--rule)] text-xs text-[var(--ink-2)] flex flex-col sm:flex-row justify-between gap-2">
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row justify-between gap-2">
           <div>
-            <span className="font-label mr-2">NOTES:</span>
-            <sup>1</sup> Public coordinates rounded to 2 decimal places for privacy.
-            {" "}
-            <sup>2</sup> Simulated stations marked hollow with &ldquo;S&rdquo; and excluded from real sensor metrics.
+            Public coordinates are rounded to 2 decimal places. Simulated stations are labelled{" "}
+            <span className="font-mono font-medium">SIM</span> and excluded from real sensor metrics.
           </div>
-          <div className="font-mono-tabular">
-            NWIP SYNOPTIC RECORD
-          </div>
-        </footer>
-      </div>
+          <div className="font-mono">National Weather Platform</div>
+        </div>
+      </footer>
     </div>
   );
 }

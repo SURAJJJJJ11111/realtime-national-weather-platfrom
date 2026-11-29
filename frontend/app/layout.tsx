@@ -1,47 +1,26 @@
 import type { Metadata } from "next";
-import {
-  Source_Serif_4,
-  Archivo_Narrow,
-  IBM_Plex_Mono,
-  Noto_Serif_Devanagari,
-} from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const sourceSerif = Source_Serif_4({
+const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  variable: "--font-serif",
+  variable: "--font-sans",
   display: "swap",
 });
 
-const archivoNarrow = Archivo_Narrow({
+const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  variable: "--font-label",
-  display: "swap",
-});
-
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
   variable: "--font-mono",
-  display: "swap",
-});
-
-const notoDevanagari = Noto_Serif_Devanagari({
-  subsets: ["devanagari"],
-  weight: ["400", "600", "700"],
-  variable: "--font-devanagari",
   display: "swap",
 });
 
 export const metadata: Metadata = {
   title: {
-    default: "National Weather Platform — Synoptic Bulletin",
+    default: "National Weather Platform",
     template: "%s | National Weather Platform",
   },
   description:
-    "National Weather Platform synoptic weather bulletin, station observations, and citizen reports.",
+    "National Weather Intelligence Platform — real-time weather observations, station telemetry, and verified citizen reports.",
 };
 
 export default function RootLayout({
@@ -52,10 +31,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${sourceSerif.variable} ${archivoNarrow.variable} ${ibmPlexMono.variable} ${notoDevanagari.variable}`}
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
-      <body>{children}</body>
+      <body className="font-sans bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
+        {children}
+      </body>
     </html>
   );
 }

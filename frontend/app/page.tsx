@@ -1,269 +1,230 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
+import StationList, { StationItem } from "@/components/stations/StationList";
 import type {
   MapApiReadingItem,
   MapEventItem,
-  MapStationItem,
 } from "@/components/map/MapContent";
-import {
-  formatAge,
-  formatDateBulletin,
-  formatTimeIST,
-  severityClass,
-  severityWord,
-} from "@/lib/bulletin";
+import { formatAge, formatTimeIST, severityWord } from "@/lib/bulletin";
 
 const MapContent = dynamic(() => import("@/components/map/MapContent"), { ssr: false });
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export default function HomePage() {
   const [events, setEvents] = useState<MapEventItem[]>([]);
-  const [stations, setStations] = useState<MapStationItem[]>([]);
+  const [stations, setStations] = useState<StationItem[]>([]);
   const [apiReadings, setApiReadings] = useState<MapApiReadingItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [stationError, setStationError] = useState<string | null>(null);
   const [issuedAt, setIssuedAt] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const [evRes, stRes, apiRes] = await Promise.all([
-          fetch(`${API_BASE}/api/v1/weather/events?page_size=100`).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${API_BASE}/api/v1/stations`).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${API_BASE}/api/v1/weather/api-readings`).then((r) => (r.ok ? r.json() : null)),
-        ]);
-        if (!active) return;
-        const evList: MapEventItem[] = evRes?.items ?? [];
-        const stList: MapStationItem[] = stRes?.stations ?? [];
-        const apiList: MapApiReadingItem[] = apiRes?.readings ?? [];
-        setEvents(evList);
-        setStations(stList);
-        setApiReadings(apiList);
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setStationError(null);
+    try {
+      const [evRes, stRes, apiRes] = await Promise.all([
+        fetch(`${API_BASE}/api/v1/weather/events?page_size=100`).then((r) => (r.ok ? r.json() : null)),
+        fetch(`${API_BASE}/api/v1/stations`).then((r) => {
+          if (!r.ok) throw new Error(`Stations API returned ${r.status}`);
+          return r.json();
+        }),
+        fetch(`${API_BASE}/api/v1/weather/api-readings`).then((r) => (r.ok ? r.json() : null)),
+      ]);
+      const evList: MapEventItem[] = evRes?.items ?? [];
+      const stList: StationItem[] = stRes?.stations ?? [];
+      const apiList: MapApiReadingItem[] = apiRes?.readings ?? [];
+      setEvents(evList);
+      setStations(stList);
+      setApiReadings(apiList);
 
-        const latestIso =
-          apiList[0]?.recorded_at ??
-          evList[0]?.updated_at ??
-          stList.find((s) => s.last_seen)?.last_seen ??
-          new Date().toISOString();
-        setIssuedAt(latestIso);
-      } catch {
-        // Keep previous state on transient network error
-      } finally {
-        if (active) setLoading(false);
-      }
+      const latestIso =
+        apiList[0]?.recorded_at ??
+        evList[0]?.updated_at ??
+        stList.find((s) => s.last_seen)?.last_seen ??
+        new Date().toISOString();
+      setIssuedAt(latestIso);
+    } catch {
+      setStationError("Unable to load weather station telemetry. Verify the backend service is running.");
+    } finally {
+      setLoading(false);
     }
-    load();
-    return () => {
-      active = false;
-    };
   }, []);
 
-  const captionDate = formatDateBulletin(issuedAt);
-  const nowIST = formatTimeIST(issuedAt);
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
 
   return (
     <BulletinShell issuedAt={issuedAt}>
-      {loading && (
-        <p className="font-label text-[var(--ink-2)] mb-3">Updating...</p>
-      )}
-
-      {/* Asymmetric 12-column bulletin grid */}
-      <section
-        aria-label="Synoptic chart and active event summary"
-        className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${loading ? "opacity-60" : ""}`}
-      >
-        {/* Left 8 columns: Synoptic Map */}
-        <div className="lg:col-span-8">
-          <div className="section-rule mb-2 flex items-baseline justify-between">
-            <span className="font-label text-[var(--ink-2)]">Synoptic Chart</span>
-            <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
-              ○ Watch · △ Warning · ■ Critical · ● Real · ○S Simulated · <span className="text-[var(--iso)]">27°</span> OWM
-            </span>
+      {/* Top 12-column overview: Map + Active Events Summary */}
+      <section aria-label="Synoptic map and active events" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-8 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+              National Weather Overview
+            </h1>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+              <span>Live station (blue dot)</span>
+              <span>Simulated station (SIM)</span>
+              <span className="font-mono text-[#1d4ed8] dark:text-blue-400">27° OWM Live</span>
+            </div>
           </div>
           <MapContent events={events} stations={stations} apiReadings={apiReadings} />
-          <p className="mt-2 text-sm text-[var(--ink-2)]">
-            <span className="font-label text-[var(--ink)] mr-1.5">Fig. 1</span>
-            Active events &amp; OpenWeatherMap temperatures, {captionDate}, simulated stations hollow<sup>2</sup>.
-          </p>
         </div>
 
-        {/* Right 4 columns: Numbered Summary */}
-        <aside className="lg:col-span-4">
-          <div className="section-rule mb-3 flex items-baseline justify-between">
-            <div>
-              <span className="font-label text-[var(--ink-2)] block">Section I</span>
-              <h2 className="text-xl font-semibold">Summary</h2>
-            </div>
-            <Link href="/events" className="font-label">
-              All Events
+        <aside className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Active Events</h2>
+            <Link href="/events" className="text-xs font-medium text-[#1d4ed8] dark:text-blue-400 hover:underline">
+              View all
             </Link>
           </div>
 
-          {events.length === 0 ? (
-            <p className="text-sm text-[var(--ink-2)] py-4 border-t border-[var(--rule-muted)]">
-              No active events for this area as of {nowIST}.
+          {loading ? (
+            <div className="p-4 space-y-3 animate-pulse">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-12 bg-slate-100 dark:bg-slate-800 rounded" />
+              ))}
+            </div>
+          ) : events.length === 0 ? (
+            <p className="p-4 text-sm text-slate-500 dark:text-slate-400">
+              No active weather events reported.
             </p>
           ) : (
-            <ol className="divide-y divide-[var(--rule-muted)] border-t border-b border-[var(--rule)]">
-              {events.slice(0, 10).map((ev, idx) => (
-                <li key={ev.id} className="py-2.5">
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="font-mono-tabular text-xs text-[var(--ink-2)] shrink-0">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className={`font-label ${severityClass(ev.severity)}`}>
-                          {severityWord(ev.severity)} · {ev.category}
-                        </span>
-                        <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
-                          {formatTimeIST(ev.updated_at)} IST
-                        </span>
-                      </div>
-                      <Link
-                        href={`/events/${ev.id}`}
-                        className="block font-semibold text-[15px] leading-snug mt-0.5"
-                      >
-                        {ev.title}
-                      </Link>
-                      <div className="font-mono-tabular text-xs text-[var(--ink-2)] mt-0.5">
-                        {ev.city ? `${ev.city}, ` : ""}{ev.state} · {ev.source_count ?? 1} source(s) · {ev.report_count} report(s)
-                      </div>
+            <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+              {events.slice(0, 8).map((ev) => {
+                const level = severityWord(ev.severity);
+                const levelCls =
+                  level === "Critical"
+                    ? "text-red-700 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-950/50 dark:border-red-800"
+                    : level === "Warning"
+                    ? "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-300 dark:bg-amber-950/50 dark:border-amber-800"
+                    : "text-[#1d4ed8] bg-blue-50 border-blue-200 dark:text-blue-300 dark:bg-blue-950/50 dark:border-blue-800";
+                return (
+                  <li key={ev.id} className="p-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className={`inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md border ${levelCls}`}>
+                        {level} · {ev.category}
+                      </span>
+                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {formatTimeIST(ev.updated_at)} IST
+                      </span>
                     </div>
-                  </div>
-                </li>
-              ))}
-            </ol>
+                    <Link
+                      href={`/events/${ev.id}`}
+                      className="text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-[#1d4ed8] dark:hover:text-blue-400 hover:underline block"
+                    >
+                      {ev.title}
+                    </Link>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      {ev.city ? `${ev.city}, ` : ""}{ev.state} · {ev.source_count ?? 1} source(s)
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </aside>
       </section>
 
-      {/* Live OpenWeatherMap API Observations (Real API Data) */}
-      <section aria-label="Live OpenWeatherMap observations" className="mt-8">
-        <div className="section-rule mb-3 flex items-baseline justify-between">
+      {/* Stations Section (Redesigned) */}
+      <section aria-label="Observation stations" className="mt-8 space-y-3">
+        <div className="flex items-center justify-between">
           <div>
-            <span className="font-label text-[var(--ink-2)] block">Section II · Real API</span>
-            <h2 className="text-xl font-semibold">Live OpenWeatherMap Observations</h2>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+              Observation Stations
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Physical ESP32 hardware is separated from simulated test nodes.
+            </p>
           </div>
-          <span className="font-mono-tabular text-xs text-[var(--ink-2)]">
+          <Link href="/station" className="text-xs font-medium text-[#1d4ed8] dark:text-blue-400 hover:underline">
+            Station telemetry
+          </Link>
+        </div>
+
+        <StationList
+          stations={stations}
+          loading={loading}
+          error={stationError}
+          onRetry={loadAll}
+        />
+      </section>
+
+      {/* Live OpenWeatherMap API Observations */}
+      <section aria-label="Live OpenWeatherMap observations" className="mt-8 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+              OpenWeatherMap Live Feed
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Latest non-simulated reference readings ingested via weather.api.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
             {apiReadings.length} cities
           </span>
         </div>
 
-        {apiReadings.length === 0 ? (
-          <p className="text-sm text-[var(--ink-2)] py-4 border-t border-[var(--rule-muted)]">
-            No live API readings recorded as of {nowIST}.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="bulletin-table">
-              <thead>
-                <tr>
-                  <th>City</th>
-                  <th>State</th>
-                  <th>Temp (°C)</th>
-                  <th>Humidity</th>
-                  <th>Pressure</th>
-                  <th>Wind</th>
-                  <th>Condition</th>
-                  <th>Age</th>
-                </tr>
-              </thead>
-              <tbody>
-                {apiReadings.map((r) => (
-                  <tr key={r.id}>
-                    <td className="font-semibold">{r.city ?? "—"}</td>
-                    <td>{r.state ?? "—"}</td>
-                    <td className="font-mono-tabular font-semibold text-[var(--iso)]">
-                      {r.temperature != null ? r.temperature.toFixed(1) : "—"}
-                    </td>
-                    <td className="font-mono-tabular text-sm">
-                      {r.humidity != null ? `${r.humidity}%` : "—"}
-                    </td>
-                    <td className="font-mono-tabular text-sm">
-                      {r.pressure != null ? `${r.pressure} hPa` : "—"}
-                    </td>
-                    <td className="font-mono-tabular text-sm">
-                      {r.wind_speed != null ? `${r.wind_speed.toFixed(1)} km/h` : "—"}
-                    </td>
-                    <td className="text-sm">{r.weather_condition ?? "—"}</td>
-                    <td className="font-mono-tabular text-sm">{formatAge(r.recorded_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Stations Ruled Table */}
-      <section aria-label="Observation stations" className="mt-8">
-        <div className="section-rule mb-3 flex items-baseline justify-between">
-          <div>
-            <span className="font-label text-[var(--ink-2)] block">Section III · IoT Network</span>
-            <h2 className="text-xl font-semibold">Stations</h2>
-          </div>
-          <Link href="/station" className="font-label">
-            Station Time-Series
-          </Link>
-        </div>
-
-        {stations.length === 0 ? (
-          <p className="text-sm text-[var(--ink-2)] py-4 border-t border-[var(--rule-muted)]">
-            No observation stations registered as of {nowIST}.
-          </p>
-        ) : (
-          <>
-            <div className="hidden md:block overflow-x-auto">
-              <table className="bulletin-table">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+          {apiReadings.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+              No live OpenWeatherMap API readings recorded yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr>
-                    <th>Station ID</th>
-                    <th>Location</th>
-                    <th>Coordinates<sup>1</sup></th>
-                    <th>Type<sup>2</sup></th>
-                    <th>Age of Last Message</th>
-                    <th>Status</th>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th scope="col" className="py-3 px-4">City</th>
+                    <th scope="col" className="py-3 px-4">Temp</th>
+                    <th scope="col" className="py-3 px-4">Humidity</th>
+                    <th scope="col" className="py-3 px-4">Pressure</th>
+                    <th scope="col" className="py-3 px-4">Wind</th>
+                    <th scope="col" className="py-3 px-4">Condition</th>
+                    <th scope="col" className="py-3 px-4">Updated</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {stations.map((s) => (
-                    <tr key={s.id}>
-                      <td className="font-mono-tabular font-medium">{s.id}</td>
-                      <td>{s.name} ({s.city ? `${s.city}, ` : ""}{s.state})</td>
-                      <td className="font-mono-tabular text-sm">
-                        {s.latitude.toFixed(2)}°N, {s.longitude.toFixed(2)}°E
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {apiReadings.map((r) => (
+                    <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <td className="py-3 px-4">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {r.city ?? "—"}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {r.state ?? "—"}
+                        </div>
                       </td>
-                      <td className="font-label">
-                        {s.is_simulated ? "Simulated [S]" : "Real [ESP32]"}
+                      <td className="py-3 px-4 font-mono text-sm font-semibold text-[#1d4ed8] dark:text-blue-400">
+                        {r.temperature !== null ? `${r.temperature.toFixed(1)} °C` : "—"}
                       </td>
-                      <td className="font-mono-tabular text-sm">{formatAge(s.last_seen)}</td>
-                      <td className={`font-label ${s.status === "active" ? "text-[var(--ok)]" : "text-[var(--ink-2)]"}`}>
-                        {s.status}
+                      <td className="py-3 px-4 font-mono text-sm text-slate-700 dark:text-slate-300">
+                        {r.humidity !== null ? `${r.humidity}%` : "—"}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-sm text-slate-700 dark:text-slate-300">
+                        {r.pressure !== null ? `${r.pressure} hPa` : "—"}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-sm text-slate-700 dark:text-slate-300">
+                        {r.wind_speed !== null ? `${r.wind_speed.toFixed(1)} km/h` : "—"}
+                      </td>
+                      <td className="py-3 px-4 text-sm text-slate-700 dark:text-slate-300">
+                        {r.weather_condition ?? "—"}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {formatAge(r.recorded_at)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-
-            <dl className="md:hidden divide-y divide-[var(--rule-muted)] border-t border-b border-[var(--rule)]">
-              {stations.map((s) => (
-                <div key={s.id} className="py-3">
-                  <dt className="font-mono-tabular font-semibold">
-                    {s.id} — {s.name}
-                  </dt>
-                  <dd className="text-sm text-[var(--ink-2)] mt-1">
-                    {s.city ? `${s.city}, ` : ""}{s.state} · {s.is_simulated ? "Simulated [S]" : "Real"} · {formatAge(s.last_seen)} · {s.status}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </>
-        )}
+          )}
+        </div>
       </section>
     </BulletinShell>
   );

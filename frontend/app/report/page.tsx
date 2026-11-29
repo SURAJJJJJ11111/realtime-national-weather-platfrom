@@ -14,9 +14,7 @@ const INDIAN_STATES = [
   "Uttarakhand", "West Bengal", "Jammu & Kashmir", "Ladakh",
 ];
 
-const CATEGORIES = [
-  "Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", "DustStorm", "StrongWind",
-];
+const CATEGORIES = ["Rainfall", "Thunderstorm", "Flood", "Heatwave", "Fog", "DustStorm", "StrongWind"];
 
 export default function ReportPage() {
   const [title, setTitle] = useState("");
@@ -38,7 +36,7 @@ export default function ReportPage() {
         setLatitude(pos.coords.latitude.toFixed(4));
         setLongitude(pos.coords.longitude.toFixed(4));
       },
-      () => setError("Unable to read browser location.")
+      () => setError("Unable to read device coordinates.")
     );
   }
 
@@ -75,22 +73,25 @@ export default function ReportPage() {
     }
   }
 
+  const inputCls =
+    "w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8]";
+
   return (
     <BulletinShell>
-      <div className="max-w-2xl">
-        <div className="section-rule mb-6">
-          <span className="font-label text-[var(--ink-2)] block">Citizen Observation Form</span>
-          <h1 className="text-2xl font-semibold">Submit Weather Report</h1>
+      <div className="max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6">
+        <div className="pb-4 mb-6 border-b border-slate-200 dark:border-slate-800">
+          <h1 className="text-xl font-semibold text-slate-900 dark:text-white">Submit Weather Report</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Citizen observations are verified against nearby stations and OpenWeatherMap readings.
+          </p>
         </div>
 
         {submittedId ? (
-          <div className="border-t border-b border-[var(--rule)] py-6 space-y-3">
-            <p className="font-label text-[var(--ok)]">Observation Recorded</p>
-            <p>
-              Your report has been logged for verification under reference{" "}
-              <span className="font-mono-tabular">{submittedId}</span>.
+          <div className="space-y-4">
+            <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
+              Observation recorded under reference <span className="font-mono">{submittedId}</span>.
             </p>
-            <div className="flex gap-4 pt-2">
+            <div className="flex gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -99,93 +100,56 @@ export default function ReportPage() {
                   setDescription("");
                   setPhoto(null);
                 }}
-                className="btn-ink"
+                className="px-4 py-2 text-sm font-medium rounded-md bg-[#1d4ed8] text-white hover:bg-blue-800"
               >
                 Submit Another
               </button>
-              <Link href="/" className="btn-outline">
-                Return to Bulletin
+              <Link href="/" className="px-4 py-2 text-sm font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                Return to Overview
               </Link>
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label htmlFor="rep-title" className="font-label block mb-1">
-                01. Headline *
+              <label htmlFor="rep-title" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Headline *
               </label>
-              <input
-                id="rep-title"
-                type="text"
-                required
-                minLength={5}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Heavy rainfall and street waterlogging"
-                className="paper-input"
-              />
+              <input id="rep-title" type="text" required minLength={5} value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} placeholder="Heavy rainfall and street waterlogging" />
             </div>
 
             <div>
-              <label htmlFor="rep-desc" className="font-label block mb-1">
-                02. Observation Description *
+              <label htmlFor="rep-desc" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Description *
               </label>
-              <textarea
-                id="rep-desc"
-                required
-                minLength={10}
-                rows={4}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe observed weather conditions, intensity, and local impact."
-                className="paper-input"
-              />
+              <textarea id="rep-desc" required minLength={10} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} className={inputCls} placeholder="Describe observed conditions, intensity, and local impact." />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label htmlFor="rep-state" className="font-label block mb-1">
-                  03. State / UT *
+                <label htmlFor="rep-state" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                  State / UT *
                 </label>
-                <select
-                  id="rep-state"
-                  required
-                  value={state}
-                  onChange={(e) => setState(e.target.value)}
-                  className="paper-input bg-[var(--paper)]"
-                >
+                <select id="rep-state" required value={state} onChange={(e) => setState(e.target.value)} className={inputCls}>
                   <option value="">Select state</option>
                   {INDIAN_STATES.map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </div>
-
               <div>
-                <label htmlFor="rep-city" className="font-label block mb-1">
-                  04. City / Locality
+                <label htmlFor="rep-city" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                  City
                 </label>
-                <input
-                  id="rep-city"
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="e.g. Pune"
-                  className="paper-input"
-                />
+                <input id="rep-city" type="text" value={city} onChange={(e) => setCity(e.target.value)} className={inputCls} placeholder="e.g. Pune" />
               </div>
             </div>
 
             <div>
-              <label htmlFor="rep-cat" className="font-label block mb-1">
-                05. Phenomenon Category
+              <label htmlFor="rep-cat" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Category
               </label>
-              <select
-                id="rep-cat"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="paper-input bg-[var(--paper)]"
-              >
+              <select id="rep-cat" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
                 <option value="">Auto-classify on intake</option>
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>{c}</option>
@@ -194,65 +158,37 @@ export default function ReportPage() {
             </div>
 
             <div>
-              <div className="flex items-baseline justify-between mb-1">
-                <span className="font-label">06. Coordinates (Optional)</span>
-                <button
-                  type="button"
-                  onClick={detectLocation}
-                  className="bg-transparent border-0 p-0 underline cursor-pointer font-label"
-                >
-                  Use Device Coordinates
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Coordinates (Optional)
+                </span>
+                <button type="button" onClick={detectLocation} className="text-xs font-medium text-[#1d4ed8] dark:text-blue-400 hover:underline">
+                  Use device location
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-6">
-                <input
-                  type="number"
-                  step="any"
-                  aria-label="Latitude"
-                  value={latitude}
-                  onChange={(e) => setLatitude(e.target.value)}
-                  placeholder="Latitude (e.g. 28.61)"
-                  className="paper-input font-mono-tabular"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  aria-label="Longitude"
-                  value={longitude}
-                  onChange={(e) => setLongitude(e.target.value)}
-                  placeholder="Longitude (e.g. 77.21)"
-                  className="paper-input font-mono-tabular"
-                />
+              <div className="grid grid-cols-2 gap-4">
+                <input type="number" step="any" aria-label="Latitude" value={latitude} onChange={(e) => setLatitude(e.target.value)} className={`${inputCls} font-mono`} placeholder="Latitude" />
+                <input type="number" step="any" aria-label="Longitude" value={longitude} onChange={(e) => setLongitude(e.target.value)} className={`${inputCls} font-mono`} placeholder="Longitude" />
               </div>
             </div>
 
             <div>
-              <label htmlFor="rep-photo" className="font-label block mb-1">
-                07. Supporting Photograph (Optional)
+              <label htmlFor="rep-photo" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Supporting Photograph (Optional)
               </label>
-              <input
-                id="rep-photo"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
-                className="block w-full text-sm py-2 border-b border-[var(--rule)]"
-              />
-              <p className="mt-1.5 text-xs text-[var(--ink-2)]">
-                Note: Embedded EXIF and GPS location metadata are stripped from uploaded photographs prior to storage.
+              <input id="rep-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} className="block w-full text-sm text-slate-600 dark:text-slate-300" />
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Embedded EXIF and GPS location metadata are stripped from uploaded photographs prior to storage.
               </p>
             </div>
 
             {error && (
-              <p role="alert" className="text-sm text-[var(--alert)] border-l-2 border-[var(--alert)] pl-3">
-                {error}
-              </p>
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
             )}
 
-            <div className="pt-2">
-              <button type="submit" disabled={submitting} className="btn-ink">
-                {submitting ? "Updating..." : "08. Submit Observation"}
-              </button>
-            </div>
+            <button type="submit" disabled={submitting} className="px-4 py-2 text-sm font-medium rounded-md bg-[#1d4ed8] text-white hover:bg-blue-800 disabled:opacity-50">
+              {submitting ? "Submitting..." : "Submit Report"}
+            </button>
           </form>
         )}
       </div>

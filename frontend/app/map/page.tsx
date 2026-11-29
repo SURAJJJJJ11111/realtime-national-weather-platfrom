@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import BulletinShell from "@/components/bulletin/BulletinShell";
 import type { MapApiReadingItem, MapEventItem, MapStationItem } from "@/components/map/MapContent";
-import { formatDateBulletin } from "@/lib/bulletin";
 
 const MapContent = dynamic(() => import("@/components/map/MapContent"), { ssr: false });
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -31,47 +30,44 @@ export default function MapPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const issuedAt = events[0]?.updated_at ?? null;
+  const issuedAt = apiReadings[0]?.recorded_at ?? events[0]?.updated_at ?? null;
 
   return (
     <BulletinShell issuedAt={issuedAt}>
-      <div className="section-rule mb-3 flex flex-col lg:flex-row lg:items-end justify-between gap-2">
-        <div>
-          <span className="font-label text-[var(--ink-2)] block">Synoptic Analysis</span>
-          <h1 className="text-2xl font-semibold">India Synoptic Chart</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-label">
-          {CATEGORIES.map((cat, idx) => (
-            <span key={cat || "all"} className="inline-flex items-center">
-              {idx > 0 && <span className="mr-2.5 text-[var(--rule-muted)]">/</span>}
+      <div className="space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">India Synoptic Map</h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Active weather events, live OpenWeatherMap temperatures, and station nodes.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+            {CATEGORIES.map((cat) => (
               <button
+                key={cat || "all"}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`bg-transparent border-0 p-0 cursor-pointer font-label ${
-                  category === cat ? "underline decoration-2 font-bold" : "text-[var(--ink-2)]"
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  category === cat ? "bg-[#1d4ed8] text-white" : "text-slate-600 dark:text-slate-300"
                 }`}
               >
                 {cat || "All"}
               </button>
-            </span>
-          ))}
+            ))}
+          </div>
         </div>
+
+        {loading && <p className="text-xs text-slate-500">Loading map layers...</p>}
+
+        <MapContent
+          events={events}
+          stations={stations}
+          apiReadings={apiReadings}
+          selectedCategory={category}
+          heightClass="h-[520px] lg:h-[640px]"
+        />
       </div>
-
-      {loading && <p className="font-label text-[var(--ink-2)] mb-2">Updating...</p>}
-
-      <MapContent
-        events={events}
-        stations={stations}
-        apiReadings={apiReadings}
-        selectedCategory={category}
-        heightClass="h-[520px] lg:h-[640px]"
-      />
-      <p className="mt-2 text-sm text-[var(--ink-2)]">
-        <span className="font-label text-[var(--ink)] mr-1.5">Fig. 1</span>
-        Active events, {formatDateBulletin(issuedAt)}, simulated stations hollow<sup>2</sup>.
-        Symbols: ○ Watch, △ Warning, ■ Critical, ● Real station, ○S Simulated station.
-      </p>
     </BulletinShell>
   );
 }
