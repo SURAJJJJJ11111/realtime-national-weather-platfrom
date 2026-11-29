@@ -76,12 +76,16 @@ def check_duplicate(
     category_a: Optional[str] = None,
     category_b: Optional[str] = None,
     similarity_threshold: float = SIMILARITY_THRESHOLD,
+    emb_a: Optional[np.ndarray] = None,
+    emb_b: Optional[np.ndarray] = None,
 ) -> DuplicateCheckResult:
     """
     Check whether two reports are likely describing the same weather event.
     """
-    emb_a = embed(text_a)
-    emb_b = embed(text_b)
+    if emb_a is None:
+        emb_a = embed(text_a)
+    if emb_b is None:
+        emb_b = embed(text_b)
     sim = round(cosine_similarity(emb_a, emb_b), 4)
 
     # Geographic check

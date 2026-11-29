@@ -131,30 +131,65 @@ def _physical_plausibility(
     reported_temp: Optional[float],
     api_temp: Optional[float],
     api_humidity: Optional[float],
+    station_temp: Optional[float] = None,
+    climatology_mean: Optional[float] = None,
+    climatology_std: Optional[float] = None,
+    daily_temp_min: Optional[float] = None,
+    daily_temp_max: Optional[float] = None,
 ) -> float:
     """
-    Score based on physical realism.
-    Large discrepancies with API are penalized — but only moderately,
-    as local micro-climate variation is legitimate.
+    Score based on physical realism, cross-source consistency (nearest station + API),
+    per-city/day-of-year climatology, and daily min/max range.
     """
     score = 1.0
 
     if reported_temp is not None:
-        # Hard physical limits
+        # 1. Hard physical limits for India
         if not (PHYSICAL_LIMITS["temperature_min"] <= reported_temp <= PHYSICAL_LIMITS["temperature_max"]):
             score -= 0.7
 
-        # Soft comparison with API (±15°C allowed before penalty)
+        # 2. Cross-source comparison against nearest station and API reading
+        ref_deltas = []
+        if station_temp is not None:
+            ref_deltas.append(abs(reported_temp - station_temp))
         if api_temp is not None:
-            delta = abs(reported_temp - api_temp)
-            if delta > 30:
+            ref_deltas.append(abs(reported_temp - api_temp))
+
+        if ref_deltas:
+            avg_delta = sum(ref_deltas) / len(ref_deltas)
+            if avg_delta > 25:
                 score -= 0.5
-            elif delta > 20:
-                score -= 0.3
-            elif delta > 15:
-                score -= 0.1
+            elif avg_delta > 15:
+                score -= 0.35
+            elif avg_delta > 8:
+                score -= 0.15
+
+        # 3. Climatology z-score check (per-city / day-of-year historical distribution)
+        if climatology_mean is not None:
+            std = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
+            z = abs(reported_temp - climatology_mean) / std
+            if z > 5.0:
+                score -= 0.35
+            elif z > 3.0:
+                score -= 0.15
+
+        # 4. Daily min/max range check
+        if daily_temp_min is not None and daily_temp_max is not None:
+            if reported_temp < daily_temp_min - 5.0 or reported_temp > daily_temp_max + 5.0:
+                score -= 0.25
 
     return max(0.0, min(1.0, score))
+
+
+def extract_reported_temperature(description: str) -> Optional[float]:
+    """Extract an explicit Celsius temperature mention from report text if present."""
+    match = re.search(r"(-?\d+(?:\.\d+)?)\s*°?\s*[cC]\b", description)
+    if match:
+        try:
+            return float(match.group(1))
+        except ValueError:
+            return None
+    return None
 
 
 def compute_credibility(
@@ -166,18 +201,37 @@ def compute_credibility(
     reported_temp: Optional[float] = None,
     api_temp: Optional[float] = None,
     api_humidity: Optional[float] = None,
+    station_temp: Optional[float] = None,
+    climatology_mean: Optional[float] = None,
+    climatology_std: Optional[float] = None,
+    daily_temp_min: Optional[float] = None,
+    daily_temp_max: Optional[float] = None,
     custom_weights: Optional[dict] = None,
+    custom_thresholds: Optional[dict] = None,
 ) -> VerificationResult:
     """
     Main entry point for credibility scoring.
     All parameters are optional; missing data reduces but doesn't zero scores.
     """
     w = custom_weights or WEIGHTS
+    t = custom_thresholds or THRESHOLDS
+
+    if reported_temp is None:
+        reported_temp = extract_reported_temperature(description)
 
     text_score, is_implausible = _text_plausibility(description)
     source_score = _source_reliability(reporter_reliability)
     location_score, is_mismatch = _location_consistency(declared_lat, declared_lon, state)
-    physical_score = _physical_plausibility(reported_temp, api_temp, api_humidity)
+    physical_score = _physical_plausibility(
+        reported_temp=reported_temp,
+        api_temp=api_temp,
+        api_humidity=api_humidity,
+        station_temp=station_temp,
+        climatology_mean=climatology_mean,
+        climatology_std=climatology_std,
+        daily_temp_min=daily_temp_min,
+        daily_temp_max=daily_temp_max,
+    )
 
     credibility = (
         w["text"] * text_score
@@ -187,10 +241,10 @@ def compute_credibility(
     )
     credibility = round(max(0.0, min(1.0, credibility)), 4)
 
-    # Determine outcome
-    if credibility >= THRESHOLDS["accepted"]:
+    # Determine outcome using two tuned thresholds (accept / flag)
+    if credibility >= t["accepted"]:
         outcome = "accepted"
-    elif credibility <= THRESHOLDS["flagged"]:
+    elif credibility <= t["flagged"]:
         outcome = "flagged"
     else:
         outcome = "pending_review"
@@ -201,11 +255,20 @@ def compute_credibility(
         reasons.append("Text contains physically implausible values (e.g. extreme temperature).")
     if is_mismatch:
         reasons.append("Reported GPS coordinates fall outside India's bounding box.")
-    if api_temp is not None and reported_temp is not None and abs(reported_temp - api_temp) > 20:
+    if station_temp is not None and reported_temp is not None and abs(reported_temp - station_temp) > 8:
         reasons.append(
-            f"Reported temperature ({reported_temp}°C) deviates >20°C from API reference ({api_temp}°C). "
-            "Local variation is possible; human review recommended."
+            f"Reported temperature ({reported_temp}°C) deviates from nearest station ({station_temp:.1f}°C)."
         )
+    if api_temp is not None and reported_temp is not None and abs(reported_temp - api_temp) > 15:
+        reasons.append(
+            f"Reported temperature ({reported_temp}°C) deviates >15°C from API reference ({api_temp:.1f}°C)."
+        )
+    if climatology_mean is not None and reported_temp is not None:
+        std = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
+        if abs(reported_temp - climatology_mean) / std > 3.0:
+            reasons.append(
+                f"Reported temperature ({reported_temp}°C) is >3 SD from climatology ({climatology_mean:.1f}°C)."
+            )
     if not reasons:
         reasons.append("No major red flags detected. Score based on weighted sub-criteria.")
 
@@ -225,3 +288,105 @@ def compute_credibility(
         api_reference_humidity=api_humidity,
         processed_at=datetime.now(timezone.utc).isoformat(),
     )
+
+
+def fit_verifier_weights(
+    sub_scores: list[list[float]],
+    labels: list[int],
+    target_fpr: float = 0.05,
+    random_state: int = 42,
+) -> dict:
+    """
+    Fit LogisticRegression on the 4 sub-scores [text, source, location, physical]
+    to learn normalized weights and tune accept/flag thresholds on validation data.
+    labels: 1 = genuine, 0 = fake.
+    """
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
+
+    X = np.asarray(sub_scores, dtype=float)
+    y = np.asarray(labels, dtype=int)
+
+    clf = LogisticRegression(random_state=random_state, max_iter=1000)
+    clf.fit(X, y)
+
+    raw_coefs = np.clip(clf.coef_[0], 0.0, None)
+    if raw_coefs.sum() <= 0:
+        raw_coefs = np.array([0.30, 0.20, 0.25, 0.25])
+    norm_coefs = raw_coefs / raw_coefs.sum()
+
+    weights = {
+        "text": round(float(norm_coefs[0]), 4),
+        "source": round(float(norm_coefs[1]), 4),
+        "location": round(float(norm_coefs[2]), 4),
+        "physical": round(float(norm_coefs[3]), 4),
+    }
+
+    # Compute weighted scores on validation data to tune accept / flag thresholds
+    scores = X @ norm_coefs
+    fake_scores = scores[y == 0]
+    genuine_scores = scores[y == 1]
+
+    if len(fake_scores) > 0:
+        # Accept threshold: at most target_fpr of fake reports exceed this
+        accept_thresh = float(np.quantile(fake_scores, 1.0 - target_fpr))
+    else:
+        accept_thresh = THRESHOLDS["accepted"]
+
+    if len(genuine_scores) > 0:
+        # Flag threshold: at most target_fpr of genuine reports fall below this
+        flag_thresh = float(np.quantile(genuine_scores, target_fpr))
+    else:
+        flag_thresh = THRESHOLDS["flagged"]
+
+    flag_thresh = min(flag_thresh, accept_thresh - 0.05)
+    thresholds = {
+        "accepted": round(max(0.1, min(0.95, accept_thresh)), 4),
+        "flagged": round(max(0.05, min(0.90, flag_thresh)), 4),
+    }
+
+    return {
+        "weights": weights,
+        "thresholds": thresholds,
+        "intercept": round(float(clf.intercept_[0]), 4),
+        "n_samples": int(len(y)),
+        "target_fpr": target_fpr,
+    }
+
+
+def save_verifier_weights_to_db(session, fitted: dict, version: str = "v1.0.0", notes: str = "") -> None:
+    """Persist learned verifier weights and thresholds in model_versions table."""
+    from app.models.model_version import ModelVersion
+
+    session.query(ModelVersion).filter(ModelVersion.name == "verifier").update({"is_active": False})
+    mv = ModelVersion(
+        name="verifier",
+        version=version,
+        algorithm="LogisticRegression(4-subscores)",
+        is_active=True,
+        metrics=fitted,
+        training_samples=str(fitted.get("n_samples", "")),
+        trained_at=datetime.now(timezone.utc),
+        notes=notes or "Learned verifier sub-score weights and validation-tuned thresholds.",
+    )
+    session.add(mv)
+    session.commit()
+
+
+def load_verifier_weights_from_db(session) -> tuple[dict, dict]:
+    """Load active verifier weights and thresholds from model_versions, or return defaults."""
+    try:
+        from app.models.model_version import ModelVersion
+        mv = (
+            session.query(ModelVersion)
+            .filter(ModelVersion.name == "verifier", ModelVersion.is_active == True)
+            .order_by(ModelVersion.created_at.desc())
+            .first()
+        )
+        if mv and isinstance(mv.metrics, dict):
+            w = mv.metrics.get("weights") or WEIGHTS
+            t = mv.metrics.get("thresholds") or THRESHOLDS
+            return w, t
+    except Exception:
+        pass
+    return WEIGHTS, THRESHOLDS

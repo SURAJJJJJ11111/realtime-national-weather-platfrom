@@ -30,7 +30,7 @@ import json
 import logging
 import signal
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -57,10 +57,38 @@ DATABASE_URL = os.getenv(
     "postgresql://nwip_user:nwip_pass@localhost:5432/nwip_db",
 )
 KAFKA_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-ACCEPT_THRESHOLD = 0.65  # credibility ≥ this → create/update WeatherEvent
+REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379")
+ACCEPT_THRESHOLD = float(os.getenv("VERIFIER_ACCEPT_THRESHOLD", "0.65"))
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.85"))
+ALERT_EXPIRY_HOURS = int(os.getenv("ALERT_EXPIRY_HOURS", "6"))
 GROUP_ID = "nwip-main-consumer"
 
 TOPICS = ["weather.citizen", "weather.api", "weather.sensor"]
+
+_redis_client = None
+
+
+def _get_redis():
+    global _redis_client
+    if _redis_client is None:
+        try:
+            import redis
+            _redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+        except Exception as e:
+            logger.warning("Redis client init failed: %s", e)
+            return None
+    return _redis_client
+
+
+def _publish_ws(channel: str, payload: dict) -> None:
+    """Publish event or alert payload to Redis pub/sub for FastAPI WebSocket fanout."""
+    client = _get_redis()
+    if client is None:
+        return
+    try:
+        client.publish(channel, json.dumps(payload, default=str))
+    except Exception as e:
+        logger.warning("Failed to publish to Redis channel %s: %s", channel, e)
 
 # ── DB setup ──────────────────────────────────────────────────────────────────
 from sqlalchemy import create_engine
@@ -132,6 +160,196 @@ def _validate_india_coords(lat: Optional[float], lon: Optional[float]) -> bool:
 
 # ── Message handlers ──────────────────────────────────────────────────────────
 
+def _lookup_cross_source_context(session, lat: Optional[float], lon: Optional[float], city: Optional[str], dt: datetime) -> dict:
+    """Query nearest station reading, API reading, daily min/max, and climatology for verification."""
+    ctx = {
+        "station_temp": None,
+        "api_temp": None,
+        "api_humidity": None,
+        "daily_temp_min": None,
+        "daily_temp_max": None,
+        "climatology_mean": None,
+        "climatology_std": None,
+    }
+    window_start = dt - timedelta(hours=2)
+    window_end = dt + timedelta(hours=2)
+
+    if lat is not None and lon is not None:
+        try:
+            from app.models.station import Station, SensorReading
+            station = (
+                session.query(Station)
+                .filter(Station.latitude.between(lat - 1.0, lat + 1.0), Station.longitude.between(lon - 1.0, lon + 1.0))
+                .first()
+            )
+            if station:
+                sr = (
+                    session.query(SensorReading)
+                    .filter(
+                        SensorReading.station_id == station.id,
+                        SensorReading.recorded_at.between(window_start, window_end),
+                        SensorReading.temperature != None,
+                    )
+                    .order_by(SensorReading.recorded_at.desc())
+                    .first()
+                )
+                if sr:
+                    ctx["station_temp"] = sr.temperature
+        except Exception as e:
+            logger.debug("Station cross-source lookup skipped: %s", e)
+
+        try:
+            from app.models.weather_api_reading import WeatherApiReading
+            api_rec = (
+                session.query(WeatherApiReading)
+                .filter(
+                    WeatherApiReading.latitude.between(lat - 1.0, lat + 1.0),
+                    WeatherApiReading.longitude.between(lon - 1.0, lon + 1.0),
+                    WeatherApiReading.recorded_at.between(window_start, window_end),
+                )
+                .order_by(WeatherApiReading.recorded_at.desc())
+                .first()
+            )
+            if api_rec:
+                ctx["api_temp"] = api_rec.temperature
+                ctx["api_humidity"] = api_rec.humidity
+
+            day_start = dt - timedelta(hours=24)
+            day_temps = [
+                r[0]
+                for r in session.query(WeatherApiReading.temperature)
+                .filter(
+                    WeatherApiReading.latitude.between(lat - 1.0, lat + 1.0),
+                    WeatherApiReading.longitude.between(lon - 1.0, lon + 1.0),
+                    WeatherApiReading.recorded_at >= day_start,
+                    WeatherApiReading.temperature != None,
+                )
+                .all()
+            ]
+            if day_temps:
+                ctx["daily_temp_min"] = min(day_temps)
+                ctx["daily_temp_max"] = max(day_temps)
+        except Exception as e:
+            logger.debug("API cross-source lookup skipped: %s", e)
+
+    try:
+        from verification.climatology import get_city_doy_climatology
+        clim = get_city_doy_climatology(city, dt)
+        if clim:
+            ctx["climatology_mean"] = clim.get("mean")
+            ctx["climatology_std"] = clim.get("std")
+            if ctx["daily_temp_min"] is None:
+                ctx["daily_temp_min"] = clim.get("min")
+            if ctx["daily_temp_max"] is None:
+                ctx["daily_temp_max"] = clim.get("max")
+    except Exception as e:
+        logger.debug("Climatology lookup skipped: %s", e)
+
+    return ctx
+
+
+def _run_pgvector_dedup(session, report, description: str, lat: Optional[float], lon: Optional[float], report_time: datetime, category) -> None:
+    """Embed report, query nearest neighbors via pgvector HNSW, run check_duplicate(), and record DuplicateMatch."""
+    try:
+        from deduplication.deduplicator import embed, check_duplicate
+        from app.models.duplicate_match import DuplicateMatch
+        from sqlalchemy import text
+    except Exception as e:
+        logger.warning("Deduplication module unavailable: %s", e)
+        return
+
+    try:
+        emb = embed(description)
+        report.embedding = emb.tolist()
+        session.flush()
+
+        emb_literal = "[" + ",".join(f"{x:.6f}" for x in emb.tolist()) + "]"
+        rows = session.execute(
+            text(
+                """
+                SELECT id, event_id, description, latitude, longitude, category::text,
+                       COALESCE(reported_at, created_at) AS ref_time
+                FROM weather_reports
+                WHERE id != :rid AND embedding IS NOT NULL
+                ORDER BY embedding <=> CAST(:emb AS vector)
+                LIMIT 10
+                """
+            ),
+            {"rid": str(report.id), "emb": emb_literal},
+        ).fetchall()
+
+        cat_str = category.value if category is not None else None
+        for row in rows:
+            cand_id, cand_event_id, cand_desc, cand_lat, cand_lon, cand_cat, cand_time = row
+            dup = check_duplicate(
+                text_a=description,
+                text_b=cand_desc or "",
+                lat_a=lat,
+                lon_a=lon,
+                lat_b=cand_lat,
+                lon_b=cand_lon,
+                time_a=report_time,
+                time_b=cand_time,
+                category_a=cat_str,
+                category_b=cand_cat,
+                similarity_threshold=SIMILARITY_THRESHOLD,
+                emb_a=emb,
+            )
+            if dup.is_candidate_duplicate and dup.merge_recommended:
+                dm = DuplicateMatch(
+                    report_a_id=cand_id,
+                    report_b_id=report.id,
+                    similarity_score=dup.similarity_score,
+                    geographic_distance_km=dup.geographic_distance_km,
+                    time_delta_minutes=round(dup.time_delta_hours * 60, 2) if dup.time_delta_hours is not None else None,
+                    is_duplicate=True,
+                    merge_recommended=True,
+                    merged_into_event_id=cand_event_id,
+                    merge_status="merged" if cand_event_id else "pending",
+                    matched_category=(cat_str == cand_cat) if (cat_str and cand_cat) else True,
+                    evidence_summary=dup.evidence_summary,
+                )
+                session.add(dm)
+                report.is_duplicate = True
+                report.duplicate_of_id = cand_id
+                if cand_event_id:
+                    report.event_id = cand_event_id
+                logger.info("Duplicate match recorded: %s <-> %s (sim=%.3f)", report.id, cand_id, dup.similarity_score)
+                break
+    except Exception as e:
+        logger.warning("Duplicate check failed: %s", e)
+
+
+def _create_alert_and_publish(session, event_id, title: str, message: str, severity_val: str, state: Optional[str], district: Optional[str]) -> None:
+    from app.models.alert import Alert, AlertSeverity
+    now = datetime.now(timezone.utc)
+    alert = Alert(
+        event_id=event_id,
+        title=title[:300],
+        message=message,
+        severity=AlertSeverity(severity_val),
+        state=state,
+        district=district,
+        is_active=True,
+        expires_at=now + timedelta(hours=ALERT_EXPIRY_HOURS),
+    )
+    session.add(alert)
+    session.flush()
+    _publish_ws(
+        "nwip:alerts",
+        {
+            "id": str(alert.id),
+            "event_id": str(event_id) if event_id else None,
+            "title": alert.title,
+            "message": alert.message,
+            "severity": severity_val,
+            "state": state,
+            "district": district,
+            "created_at": now.isoformat(),
+        },
+    )
+
+
 def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
     """Process a citizen report message from weather.citizen topic."""
     from app.models.weather_report import WeatherReport, SourceType
@@ -169,17 +387,33 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
         except Exception as e:
             logger.warning("Classification failed for citizen report: %s", e)
 
-    # 2. Verify credibility
+    # 2. Verify credibility (with cross-source + climatology context and DB-tuned weights)
+    report_time = _parse_timestamp(payload.get("reported_at")) or datetime.now(timezone.utc)
     credibility_score = 0.5
     verification_outcome = "pending_review"
+    accept_thresh = ACCEPT_THRESHOLD
     if verifier:
         try:
+            from verification.verifier import load_verifier_weights_from_db
+            weights, thresholds = load_verifier_weights_from_db(session)
+            accept_thresh = thresholds.get("accepted", ACCEPT_THRESHOLD)
+            ctx = _lookup_cross_source_context(session, lat, lon, payload.get("city"), report_time)
             v_result = verifier(
                 description=description,
                 reporter_reliability=0.5,  # new reporter default
                 declared_lat=lat,
                 declared_lon=lon,
                 state=state,
+                reported_temp=_safe_float(payload.get("temperature")),
+                api_temp=ctx["api_temp"],
+                api_humidity=ctx["api_humidity"],
+                station_temp=ctx["station_temp"],
+                climatology_mean=ctx["climatology_mean"],
+                climatology_std=ctx["climatology_std"],
+                daily_temp_min=ctx["daily_temp_min"],
+                daily_temp_max=ctx["daily_temp_max"],
+                custom_weights=weights,
+                custom_thresholds=thresholds,
             )
             credibility_score = v_result.credibility_score
             verification_outcome = v_result.outcome
@@ -194,7 +428,7 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
     }
     v_status = status_map.get(verification_outcome, VerificationStatus.pending)
 
-    # 4. Persist report
+    # 4. Persist report (never delete originals)
     report = WeatherReport(
         title=title,
         description=description,
@@ -205,7 +439,7 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
         latitude=lat,
         longitude=lon,
         source_type=SourceType.citizen,
-        reported_at=_parse_timestamp(payload.get("reported_at")),
+        reported_at=report_time,
         verification_status=v_status,
         credibility_score=credibility_score,
         classification_confidence=classification_confidence,
@@ -214,9 +448,13 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
     session.add(report)
     session.flush()
 
-    # 5. If credibility ≥ threshold, create/update a WeatherEvent
-    if credibility_score >= ACCEPT_THRESHOLD and category and lat and lon and _validate_india_coords(lat, lon):
-        _upsert_event(
+    # 4b. Semantic duplicate detection via pgvector HNSW + check_duplicate()
+    _run_pgvector_dedup(session, report, description, lat, lon, report_time, category)
+
+    # 5. If credibility >= accept threshold, create/update WeatherEvent & broadcast
+    event = None
+    if credibility_score >= accept_thresh and category and lat and lon and _validate_india_coords(lat, lon):
+        event = _upsert_event(
             session=session,
             report=report,
             category=category,
@@ -232,6 +470,23 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
         )
 
     session.commit()
+    if event is not None:
+        _publish_ws(
+            "nwip:events",
+            {
+                "id": str(event.id),
+                "title": event.title,
+                "category": event.category.value if hasattr(event.category, "value") else str(event.category),
+                "state": event.state,
+                "city": event.city,
+                "latitude": round(event.latitude, 2),
+                "longitude": round(event.longitude, 2),
+                "severity": event.severity,
+                "credibility_score": event.credibility_score,
+                "report_count": event.report_count,
+                "source_count": event.source_count,
+            },
+        )
     logger.info(
         "Citizen report saved. credibility=%.3f outcome=%s category=%s",
         credibility_score, verification_outcome, category,
@@ -277,23 +532,54 @@ def handle_api_reading(payload: dict, session) -> bool:
 
 def handle_sensor_reading(payload: dict, session) -> bool:
     """Process an IoT sensor reading from weather.sensor topic."""
-    from app.models.station import SensorReading
+    from app.models.station import Station, SensorReading
 
     station_id = payload.get("station_id")
     if not station_id:
         logger.warning("Sensor reading missing station_id — skipping.")
         return False
 
+    temp = _safe_float(payload.get("temperature"))
+    humidity = _safe_float(payload.get("humidity"))
+    pressure = _safe_float(payload.get("pressure"))
+    wind_speed = _safe_float(payload.get("wind_speed"))
+    rain_mm = _safe_float(payload.get("rain_mm"))
+
     reading = SensorReading(
         station_id=station_id,
-        temperature=_safe_float(payload.get("temperature")),
-        humidity=_safe_float(payload.get("humidity")),
-        pressure=_safe_float(payload.get("pressure")),
-        wind_speed=_safe_float(payload.get("wind_speed")),
+        temperature=temp,
+        humidity=humidity,
+        pressure=pressure,
+        wind_speed=wind_speed,
         rain=bool(payload.get("rain", False)),
+        rain_mm=rain_mm,
         recorded_at=_parse_timestamp(payload.get("timestamp")) or datetime.now(timezone.utc),
     )
     session.add(reading)
+
+    # Alert policy (b): real (non-simulated) sensor crossing a hard threshold triggers critical alert
+    station = session.query(Station).filter(Station.id == station_id).first()
+    if station is not None and not station.is_simulated:
+        station.last_seen = reading.recorded_at
+        breaches = []
+        if temp is not None and (temp > 50.0 or temp < -10.0):
+            breaches.append(f"extreme temperature {temp:.1f}°C")
+        if wind_speed is not None and wind_speed > 150.0:
+            breaches.append(f"extreme wind {wind_speed:.1f} km/h")
+        if rain_mm is not None and rain_mm > 50.0:
+            breaches.append(f"extreme rainfall {rain_mm:.1f} mm/h")
+
+        if breaches:
+            _create_alert_and_publish(
+                session=session,
+                event_id=None,
+                title=f"Critical Sensor Alert: {station.name} ({station.id})",
+                message=f"Real station {station.id} ({station.city or station.state}) crossed hard threshold: {', '.join(breaches)}.",
+                severity_val="critical",
+                state=station.state,
+                district=station.district,
+            )
+
     session.commit()
     logger.info("Sensor reading saved: station=%s", station_id)
     return True
@@ -312,13 +598,12 @@ def _upsert_event(
     lon: float,
     credibility_score: float,
     classification_confidence: Optional[float],
-) -> None:
+):
     """Create a new WeatherEvent or increment report_count on an existing nearby event."""
     from app.models.weather_event import WeatherEvent, VerificationStatus
-    from sqlalchemy import func
+    from app.models.weather_report import WeatherReport
+    from app.models.alert import Alert, AlertSeverity
 
-    # Look for a recent event within ~1° (~100 km) of same category
-    # (simplified proximity check without PostGIS for portability)
     LAT_TOL = 1.0
     LON_TOL = 1.0
     existing = (
@@ -338,8 +623,8 @@ def _upsert_event(
         existing.report_count += 1
         existing.credibility_score = max(existing.credibility_score, credibility_score)
         existing.updated_at = datetime.now(timezone.utc)
-        # Link report to event
         report.event_id = existing.id
+        event = existing
         logger.info("Updated existing event %s (report_count=%d)", existing.id, existing.report_count)
     else:
         event = WeatherEvent(
@@ -364,6 +649,44 @@ def _upsert_event(
         session.flush()
         report.event_id = event.id
         logger.info("Created new WeatherEvent %s — %s in %s", event.id, category.value, state)
+
+    # Alert policy (a): critical alert only if >= 2 independent source types (iot / api / citizen) confirm
+    distinct_sources = {
+        r[0].value if hasattr(r[0], "value") else str(r[0])
+        for r in session.query(WeatherReport.source_type)
+        .filter(WeatherReport.event_id == event.id)
+        .distinct()
+        .all()
+    }
+    # Also check if a recent real (non-simulated) sensor or API reading corroborates nearby
+    ctx = _lookup_cross_source_context(session, lat, lon, city, datetime.now(timezone.utc))
+    if ctx["api_temp"] is not None:
+        distinct_sources.add("api")
+    if ctx["station_temp"] is not None:
+        distinct_sources.add("iot")
+
+    event.source_count = len(distinct_sources)
+    if event.source_count >= 2:
+        has_critical = (
+            session.query(Alert)
+            .filter(Alert.event_id == event.id, Alert.severity == AlertSeverity.critical, Alert.is_active == True)
+            .first()
+        )
+        if not has_critical:
+            _create_alert_and_publish(
+                session=session,
+                event_id=event.id,
+                title=f"Critical Weather Alert: {event.title}",
+                message=(
+                    f"Confirmed by {event.source_count} independent source types "
+                    f"({', '.join(sorted(distinct_sources))}) in {state}."
+                ),
+                severity_val="critical",
+                state=state,
+                district=district,
+            )
+
+    return event
 
 
 # ── Main consumer loop ────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ Provides real-time push to connected browser clients:
 Connection manager keeps track of active sockets so the backend can
 broadcast when the Kafka consumer verifies a new event.
 """
+import asyncio
 import logging
 import json
 from typing import Set
@@ -15,6 +16,9 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+EVENTS_CHANNEL = "nwip:events"
+ALERTS_CHANNEL = "nwip:alerts"
 
 
 # ── Connection manager ────────────────────────────────────────────────────────
@@ -111,3 +115,58 @@ async def ws_alerts(websocket: WebSocket):
             await websocket.receive_text()
     except WebSocketDisconnect:
         await manager.disconnect_alerts(websocket)
+
+
+async def start_redis_ws_subscriber(redis_url: str) -> None:
+    """
+    Subscribe to Redis pub/sub channels (nwip:events, nwip:alerts) and forward
+    published payloads to connected WebSocket clients.
+    """
+    try:
+        import redis.asyncio as aioredis
+    except ImportError:
+        logger.warning("redis.asyncio not available — WebSocket Redis bridge disabled.")
+        return
+
+    while True:
+        client = None
+        pubsub = None
+        try:
+            client = aioredis.from_url(redis_url, decode_responses=True)
+            pubsub = client.pubsub()
+            await pubsub.subscribe(EVENTS_CHANNEL, ALERTS_CHANNEL)
+            logger.info("Subscribed to Redis channels: %s, %s", EVENTS_CHANNEL, ALERTS_CHANNEL)
+
+            async for msg in pubsub.listen():
+                if msg is None or msg.get("type") != "message":
+                    continue
+                channel = msg.get("channel")
+                raw = msg.get("data")
+                try:
+                    payload = json.loads(raw) if isinstance(raw, str) else raw
+                except json.JSONDecodeError:
+                    logger.warning("Invalid JSON on Redis channel %s", channel)
+                    continue
+
+                if channel == EVENTS_CHANNEL:
+                    await manager.broadcast_event(payload)
+                elif channel == ALERTS_CHANNEL:
+                    await manager.broadcast_alert(payload)
+        except asyncio.CancelledError:
+            logger.info("Redis WebSocket subscriber cancelled.")
+            break
+        except Exception as e:
+            logger.warning("Redis WebSocket subscriber error: %s — retrying in 5s", e)
+            await asyncio.sleep(5)
+        finally:
+            if pubsub is not None:
+                try:
+                    await pubsub.unsubscribe(EVENTS_CHANNEL, ALERTS_CHANNEL)
+                    await pubsub.close()
+                except Exception:
+                    pass
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
