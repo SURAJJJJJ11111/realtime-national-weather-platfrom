@@ -9,6 +9,8 @@ Configuration via environment variables:
 If OPENWEATHER_API_KEY is not set, the collector runs in SIMULATED mode
 (clearly labeled) so the full pipeline can be tested without an API key.
 """
+import argparse
+import importlib.util
 import os
 import sys
 import time
@@ -19,10 +21,15 @@ import structlog
 from datetime import datetime, timezone
 from typing import Optional
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-
-from data_pipeline.kafka.producer import NWIPProducer
-from data_pipeline.kafka.topics import TOPIC_API
+_PIPELINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location(
+    "nwip_kafka_producer",
+    os.path.join(_PIPELINE_ROOT, "kafka", "producer.py"),
+)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+NWIPProducer = _mod.NWIPProducer
+TOPIC_API = "weather.api"
 
 logger = structlog.get_logger()
 
@@ -91,11 +98,15 @@ def _fetch_openweathermap(api_key: str, city_info: dict) -> Optional[dict]:
         resp = requests.get(url, params=params, timeout=10)
         resp.raise_for_status()
         d = resp.json()
+        rain_1h = d.get("rain", {}).get("1h", 0.0)
+        ts_iso = datetime.fromtimestamp(d["dt"], tz=timezone.utc).isoformat()
         return {
             "id": str(uuid.uuid4()),
             "provider": "openweathermap",
+            "source_name": "OpenWeatherMap",
             "is_simulated": False,
             "city": city_info["city"],
+            "location_name": city_info["city"],
             "state": city_info["state"],
             "latitude": d["coord"]["lat"],
             "longitude": d["coord"]["lon"],
@@ -103,15 +114,15 @@ def _fetch_openweathermap(api_key: str, city_info: dict) -> Optional[dict]:
             "feels_like": d["main"]["feels_like"],
             "humidity": d["main"]["humidity"],
             "pressure": d["main"]["pressure"],
-            "wind_speed": d["wind"]["speed"] * 3.6,  # m/s → km/h
+            "wind_speed": round(d["wind"]["speed"] * 3.6, 2),  # m/s -> km/h
             "wind_direction": d["wind"].get("deg"),
-            "rain_1h": d.get("rain", {}).get("1h", 0.0),
+            "rain_1h": rain_1h,
+            "precipitation": rain_1h,
             "weather_condition": d["weather"][0]["main"],
             "weather_description": d["weather"][0]["description"],
             "icon_code": d["weather"][0]["icon"],
-            "recorded_at": datetime.fromtimestamp(
-                d["dt"], tz=timezone.utc
-            ).isoformat(),
+            "recorded_at": ts_iso,
+            "timestamp": ts_iso,
             "fetched_at": datetime.now(timezone.utc).isoformat(),
         }
     except requests.RequestException as e:
@@ -119,10 +130,9 @@ def _fetch_openweathermap(api_key: str, city_info: dict) -> Optional[dict]:
         return None
 
 
-def run_collector(interval_seconds: int = 300):
+def run_collector(interval_seconds: int = 300, once: bool = False):
     """
     Poll all configured cities and publish to weather.api Kafka topic.
-    Runs indefinitely; call from a scheduler or background thread.
     """
     api_key = os.getenv("OPENWEATHER_API_KEY")
     bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
@@ -143,8 +153,7 @@ def run_collector(interval_seconds: int = 300):
             if api_key:
                 reading = _fetch_openweathermap(api_key, city_info)
                 if not reading:
-                    reading = _simulated_reading(city_info)
-                    reading["provider"] = "openweathermap_fallback_simulated"
+                    continue
             else:
                 reading = _simulated_reading(city_info)
 
@@ -164,8 +173,16 @@ def run_collector(interval_seconds: int = 300):
             sent=success_count,
             total=len(INDIA_CITIES),
         )
+        if once:
+            break
         time.sleep(interval_seconds)
+
+    producer.close()
 
 
 if __name__ == "__main__":
-    run_collector()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true", help="Run a single collection cycle and exit")
+    parser.add_argument("--interval", type=int, default=300)
+    args = parser.parse_args()
+    run_collector(interval_seconds=args.interval, once=args.once)
