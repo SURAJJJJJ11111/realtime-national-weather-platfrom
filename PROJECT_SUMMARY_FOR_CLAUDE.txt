@@ -1,0 +1,505 @@
+================================================================================
+PROJECT SUMMARY PROMPT — NATIONAL WEATHER INTELLIGENCE PLATFORM (SIH26069)
+For use with Claude or any LLM to get refinements and recommendations.
+================================================================================
+
+I am building a full-stack AI-powered weather intelligence platform for India
+as part of a Smart India Hackathon (SIH26069) capstone project. Below is a
+complete technical summary of what has been built, the architecture, and the
+current state. Please review this and provide:
+
+  1. Architecture improvements or best practices I may have missed
+  2. AI/ML refinements (classifier, verifier, duplicate detection)
+  3. Frontend/UX recommendations
+  4. Security hardening suggestions
+  5. Scalability and production-readiness gaps
+  6. Any bugs or logical issues you can spot from the descriptions
+  7. What you would prioritize next if continuing development
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 1 — PROJECT OVERVIEW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Project Name : National Weather Intelligence Platform
+Project ID   : SIH26069
+Purpose      : Centralized AI-powered platform to collect, verify, classify,
+               and display weather events across India at national scale.
+
+Core Objectives:
+  - Collect weather data from external APIs, citizen reports, and IoT sensors
+  - Process data through a Kafka-based streaming pipeline
+  - Classify events into 7 categories using an ML model
+  - Detect fake/misleading reports using a credibility scoring engine
+  - Identify duplicate reports using semantic similarity (Sentence Transformers)
+  - Store verified events in a geospatial PostgreSQL database
+  - Display live weather events on an interactive India map (Leaflet)
+  - Provide analytics, historical trends, admin moderation, and real-time alerts
+
+User Roles:
+  - Citizen     — submits weather reports, views public map/dashboard
+  - Moderator   — reviews flagged reports, approves/rejects
+  - Administrator — full access including user management, audit logs, settings
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 2 — TECHNOLOGY STACK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Frontend:
+  - Next.js 14, React, TypeScript
+  - Tailwind CSS for styling
+  - Recharts for PieChart, BarChart, AreaChart (analytics)
+  - Leaflet + OpenStreetMap for the interactive India weather map
+  - Axios / Fetch API for backend communication
+  - Custom WebSocket hook (useWebSocket.ts) for real-time event updates
+
+Backend:
+  - Python + FastAPI
+  - REST APIs + WebSocket endpoints
+  - JWT authentication (python-jose) + bcrypt password hashing (passlib)
+  - Pydantic v2 for request/response validation
+  - Alembic for database migrations
+  - SQLAlchemy ORM
+
+Database:
+  - PostgreSQL 16 (via timescale/timescaledb-ha:pg16 Docker image)
+  - PostGIS — geospatial queries and POINT geometry columns
+  - TimescaleDB — hypertable for sensor_readings (time-series IoT data)
+  - pgvector — 384-dim HNSW index on report embeddings for semantic search
+
+Data Engineering:
+  - Apache Kafka (Confluent 7.6) — 6 topics: weather.sensor, weather.api,
+    weather.citizen, weather.social (reserved), weather.verified, weather.alert
+  - Mosquitto MQTT broker — IoT device ingestion
+  - Python Kafka producers and consumers (kafka-python 2.0.2)
+  - paho-mqtt for MQTT client
+
+AI / ML:
+  - scikit-learn 1.5 — TF-IDF + Logistic Regression classifier
+  - Sentence Transformers (all-MiniLM-L6-v2, 384 dim) — duplicate detection
+  - cosine similarity + haversine distance + time delta — duplicate scoring
+  - Joblib — model serialization
+  - NumPy, Pandas — data processing
+
+Infrastructure:
+  - Docker Compose — single-command local startup
+  - Redis — caching (ready, not yet heavily used)
+  - Environment variables for all secrets and config
+  - Structured logging (structlog)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 3 — SYSTEM ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Data Flow:
+
+  [OpenWeatherMap API] ──► weather_api_producer.py ──► Kafka: weather.api ─────┐
+  [Citizen Web Form]   ──► FastAPI /reports         ──► Kafka: weather.citizen ─┤
+  [ESP32 / Simulated]  ──► Mosquitto MQTT           ──► mqtt_kafka_bridge.py   ─┤
+                                                        ──► Kafka: weather.sensor ─┘
+                                                                 │
+                                                    main_consumer.py
+                                                         │
+                                              ┌──────────┼──────────┐
+                                              │          │          │
+                                         Validate    Classify    Verify
+                                         & Clean     (AI #1)    (AI #2)
+                                              │          │          │
+                                         Normalize  Category  Credibility
+                                           Units    + Conf.    Score 0–1
+                                              └──────────┼──────────┘
+                                                         │
+                                              Duplicate Detection
+                                              (AI #3 — Sentence Transformers)
+                                                         │
+                                              ┌──────────┴──────────┐
+                                           Store to DB         If credibility ≥ 0.65
+                                           (WeatherReport)     → Create/Update
+                                                               WeatherEvent
+                                                                    │
+                                                           Publish to weather.verified
+                                                                    │
+                                                           WebSocket broadcast
+                                                           → Dashboard / Map
+
+API Endpoints (all under /api/v1/):
+  Auth:      POST /auth/register, /auth/login, GET /auth/me
+  Weather:   GET  /weather/current, /weather/events, /weather/events/{id}
+  Reports:   POST /reports (multipart), GET /reports, GET /reports/{id}
+  Stations:  POST /stations/data, GET /stations, GET /stations/{id}
+  Analytics: GET  /analytics/summary, /analytics/events, /analytics/rainfall
+  Admin:     GET  /admin/reports/pending, PATCH /admin/reports/{id}/review
+             GET  /admin/stations/health, GET /admin/audit-logs
+  AI:        POST /ai/classify, /ai/verify, /ai/detect-duplicates
+  WebSocket: WS   /ws/events, WS /ws/alerts
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 4 — DATABASE SCHEMA (12 tables)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+users              — id, email, hashed_password, full_name, role, is_active
+locations          — id, name, state, district, city, geom (PostGIS POINT)
+weather_events     — id, title, description, category, state, lat, lon,
+                     geom, severity (1–5), verification_status,
+                     credibility_score, report_count, is_active
+weather_reports    — id, event_id, reporter_id, title, description, category,
+                     lat, lon, source_type (citizen/api/iot/social),
+                     verification_status, credibility_score,
+                     embedding Vector(384) [pgvector], is_processed,
+                     photo_url, video_url
+stations           — id (string, e.g. "PB001"), name, state, lat, lon, geom,
+                     status, is_simulated
+sensor_readings    — id, station_id, recorded_at [hypertable key],
+                     temperature, humidity, pressure, rain, wind_speed
+weather_api_readings — id, source_name, location_name, lat, lon,
+                       temperature, humidity, pressure, wind_speed,
+                       is_simulated, recorded_at
+verification_results — id, report_id, credibility_score, text_score,
+                       source_reliability_score, location_consistency_score,
+                       physical_plausibility_score, outcome, explanation
+duplicate_matches  — id, report_a_id, report_b_id, similarity_score,
+                     geo_distance_km, time_delta_hours, merge_recommended
+alerts             — id, event_id, title, message, severity, category, state
+audit_logs         — id, user_id, action, target_type, target_id, detail (JSONB)
+model_versions     — id, name, version, algorithm, metrics (JSONB), path
+
+Event Categories (7):  Rainfall, Thunderstorm, Flood, Heatwave, Fog,
+                       DustStorm, StrongWind
+Verification Statuses: pending, accepted, flagged, rejected
+Alert Severities:      info, warning, critical, extreme
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 5 — AI MODULE DETAILS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- AI Module 1: Weather Event Classifier ---
+
+Algorithm   : TF-IDF (unigram + bigram, 10K features, sublinear_tf) +
+              Logistic Regression (lbfgs, C=1.0, balanced class weights)
+Training    : 210 hand-labeled synthetic samples (30 per category)
+              80% train / 10% val / 10% test split (stratified)
+Validation  : Accuracy 95.24%, Macro F1 95.1%
+Test        : Accuracy 90.48%, Macro F1 90.2%
+Output      : { category, confidence (0–1), model_version, processed_at }
+Threshold   : confidence < 0.55 → requires_human_review = True
+Note        : Synthetic seed data only. Needs expansion with real reports.
+
+--- AI Module 2: Credibility Verifier ---
+
+4 weighted sub-scores (all 0–1):
+  text_score              (weight 0.30) — NLP plausibility, pattern matching
+  source_reliability_score (weight 0.20) — reporter historical reliability
+  location_consistency_score (weight 0.25) — GPS within India bounding box
+  physical_plausibility_score (weight 0.25) — values within physical limits
+
+Combined credibility = weighted sum
+  ≥ 0.65 → accepted
+  ≤ 0.35 → flagged
+  between → pending_review
+
+Implausible text patterns flagged (regex):
+  - Temperatures > 65°C mentioned in text
+  - Wind speeds > 1000 km/h mentioned
+  - GPS outside India bounding box (8–37.6°N, 68.1–97.4°E)
+
+Physical limits calibrated for India:
+  Temperature: -20°C to +55°C (Leh winter to Phalodi heatwave)
+  Humidity: 0–100%
+  Pressure: 870–1084 hPa
+  Wind: 0–300 km/h (flag if > 150)
+
+Policy: Never auto-reject based on API discrepancy alone
+        (micro-climate variation is legitimate)
+
+--- AI Module 3: Semantic Duplicate Detection ---
+
+Model       : all-MiniLM-L6-v2 (Sentence Transformers, 384 dimensions)
+Method      : cosine similarity of normalized embeddings
+Thresholds  :
+  Semantic similarity ≥ 0.85    → candidate duplicate
+  Geographic distance ≤ 50 km   → geo check passes
+  Time delta ≤ 24 hours         → time check passes
+  merge_recommended = all 3 pass AND same event category
+
+Output      : { is_candidate_duplicate, similarity_score,
+               geographic_distance_km, time_delta_hours,
+               merge_recommended, evidence_summary }
+
+Policy: Original reports are NEVER deleted.
+        Duplicates are recorded in duplicate_matches table only.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 6 — FRONTEND PAGES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+/              — Landing page (hero, feature highlights, CTA)
+/dashboard     — Public dashboard: StatCards (total events, verified, flagged,
+                 active stations), PieChart by category, BarChart by state,
+                 recent events list; 30-second auto-refresh from live API
+/map           — Interactive India map (Leaflet/OpenStreetMap), filter panel
+                 (state, category, severity, status), custom div icons per
+                 category, popups with event detail
+/report        — Citizen report submission form: title, description,
+                 category selector, state/district/city, lat/lon fields,
+                 datetime picker, photo + video upload
+/analytics     — PieChart (events by category), BarChart (events by state),
+                 AreaChart (rainfall trend over 30 days)
+/auth/login    — JWT login form → stores token in localStorage
+/auth/register — Citizen registration form
+/admin         — Tabbed admin panel:
+                   Overview: system stats
+                   Reports:  approve/reject/flag buttons, credibility score display
+                   Stations: health table (last seen, status)
+                   Audit Log: action history table
+/events/[id]   — Event detail page (dynamic route)
+
+Real-time updates:
+  useWebSocket hook connects to WS /ws/events and WS /ws/alerts
+  Auto-reconnects every 3 seconds on unexpected disconnect
+  Sends heartbeat ping every 30 seconds
+  Maintains rolling window of 50 most recent messages
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 7 — KAFKA PIPELINE DESIGN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Topics:
+  weather.sensor   — IoT/MQTT sensor payloads (from MQTT bridge)
+  weather.api      — External weather API readings (from API producer)
+  weather.citizen  — Citizen web form reports (from FastAPI endpoint)
+  weather.social   — RESERVED for future social media integration
+  weather.verified — Verified events broadcast (produced by consumer)
+  weather.alert    — High-severity alerts
+
+Consumer Group: nwip-main-consumer
+  - Subscribes to: weather.sensor, weather.api, weather.citizen
+  - Commits offset only on successful DB write (at-least-once delivery)
+  - One bad message does NOT stop the pipeline (try/except + rollback)
+  - Reconnects automatically on Kafka broker disconnect
+
+MQTT Bridge:
+  - Subscribes to Mosquitto: weather/station/+
+  - Forwards JSON payload to Kafka: weather.sensor
+  - Runs as a separate Docker container (mqtt-bridge)
+
+Simulated IoT Stations (5):
+  PB001 — Punjab (Ludhiana)   30.90°N 75.85°E
+  MH001 — Maharashtra (Pune)  18.52°N 73.85°E
+  DL001 — Delhi               28.70°N 77.10°E
+  RJ001 — Rajasthan (Jaipur)  26.91°N 75.79°E
+  TN001 — Tamil Nadu (Chennai)13.08°N 80.27°E
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 8 — DOCKER COMPOSE SERVICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Service           Image                           Port(s)
+─────────────────────────────────────────────────────────────
+postgres          timescale/timescaledb-ha:pg16   5432
+zookeeper         confluentinc/cp-zookeeper:7.6   2181
+kafka             confluentinc/cp-kafka:7.6       9092
+kafka-ui          provectuslabs/kafka-ui          8080
+mosquitto         eclipse-mosquitto:2.0           1883, 9001
+redis             redis:7-alpine                  6379
+backend           ./backend/Dockerfile            8000
+frontend          ./frontend/Dockerfile           3000
+consumer          ./data-pipeline/Dockerfile      —
+mqtt-bridge       ./data-pipeline/Dockerfile      —
+station-simulator ./data-pipeline/Dockerfile      — (profile: simulation)
+
+One command startup:
+  docker compose up --build -d
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 9 — CURRENT TEST STATUS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+AI Engine Tests (run without Docker):
+  RESULT: 14/14 PASS in 5.59 seconds
+  - TestCredibilityVerifier:  8 tests
+  - TestClassifier:           6 tests (Rainfall, Heatwave, Fog all correct)
+
+Frontend Build:
+  RESULT: SUCCESS — 11 routes compiled, 0 TypeScript errors
+
+Backend Unit Tests:
+  STATUS: Require Docker (app.database.session connects to PostgreSQL on import)
+  Run via: docker exec nwip_backend pytest tests/ -v
+
+Classifier Training Results:
+  Validation — Accuracy: 95.24%  |  Macro F1: 95.1%
+  Test       — Accuracy: 90.48%  |  Macro F1: 90.2%
+  Categories with 100% F1: Flood, DustStorm, Thunderstorm (validation)
+  Weaker: Rainfall, Fog (some confusion with each other)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 10 — KNOWN LIMITATIONS & GAPS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. CLASSIFIER TRAINING DATA
+   - Only 210 synthetic hand-labeled examples (30 per category)
+   - No real citizen report data used yet
+   - Confusion between Rainfall and Fog categories
+   - Needs data augmentation or collection from real sources
+
+2. DUPLICATE DETECTION NOT WIRED TO KAFKA PIPELINE
+   - Deduplicator module exists and is tested
+   - main_consumer.py does NOT yet call check_duplicate()
+   - Sentence Transformers model (~90 MB) downloads on first use
+   - No existing-report lookup against DB embeddings in consumer
+
+3. WEBSOCKET NOT YET WIRED TO KAFKA CONSUMER
+   - ws.py ConnectionManager exists with broadcast_event() / broadcast_alert()
+   - main_consumer.py does not import or call broadcast_event()
+   - To wire: consumer would need to be async or use a Redis pub/sub bridge
+
+4. ADMIN FEATURES NOT FULLY COMPLETE
+   - User management tab not built (no GET/PATCH /admin/users endpoints)
+   - Alert creation/closure UI not built
+   - Moderator cannot directly create new events from admin panel
+
+5. SECURITY
+   - JWT stored in localStorage (vulnerable to XSS — should use httpOnly cookies)
+   - No rate limiting on report submission or AI endpoints
+   - No CSRF protection on state-changing API calls
+   - File upload (photo/video) has no virus scanning or size limits beyond basic validation
+   - API keys in .env (acceptable for dev, needs secrets manager in production)
+
+6. SCALABILITY
+   - Single Kafka broker (no replication) — not production-safe
+   - No horizontal scaling config for FastAPI (single uvicorn instance)
+   - Redis is set up but not used for caching analytics or rate limiting yet
+   - TimescaleDB compression policies not configured for sensor_readings
+
+7. NOT IMPLEMENTED (marked as future)
+   - weather.social topic (social media scraping)
+   - RAG weather assistant (pgvector + LLM)
+   - SMS/email alerts (Twilio / SMTP)
+   - Risk prediction ML model
+   - CI/CD pipeline (GitHub Actions)
+   - Real ESP32 hardware integration (MQTT bridge is ready, hardware is not)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 11 — QUESTIONS FOR CLAUDE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Please review this project and answer or comment on the following:
+
+A. ARCHITECTURE
+   - Is the Kafka-based pipeline design appropriate for a capstone prototype?
+     What would you change for a production system serving millions of reports?
+   - Is using timescale/timescaledb-ha (bundles PostGIS + TimescaleDB + pgvector)
+     a good choice, or should these be separated?
+   - Should the AI modules (classifier, verifier, deduplicator) be separate
+     microservices rather than Python modules called inline?
+
+B. AI / ML
+   - The classifier uses only 210 synthetic examples. What data augmentation
+     techniques would work best for weather event text classification?
+   - Is TF-IDF + Logistic Regression a good baseline, or should I move directly
+     to a transformer-based model (e.g. fine-tuned DistilBERT)?
+   - The credibility verifier uses fixed weights (text 0.30, source 0.20,
+     location 0.25, physical 0.25). How would you make these adaptive?
+   - The deduplication threshold is cosine similarity ≥ 0.85. Is this too
+     aggressive? What's a better approach for weather event deduplication?
+
+C. SECURITY
+   - What is the right way to handle JWT in a Next.js 14 app to avoid XSS
+     while still supporting SSR?
+   - What rate limiting strategy would you apply to the citizen report
+     submission endpoint to prevent spam?
+
+D. FRONTEND
+   - Is the current page structure (dashboard, map, analytics, report, admin)
+     the right information architecture for this platform?
+   - What visualizations are most important for a weather intelligence platform
+     that you would add or change?
+
+E. IMMEDIATE PRIORITIES
+   - Given the current state, what are the 3 most important things to fix or
+     add before this is demo-ready for a hackathon presentation?
+   - Is there anything architecturally that you would completely redesign?
+
+F. CODE QUALITY
+   - The backend tests require Docker because session.py creates the engine
+     on import. How would you refactor this for proper unit testability?
+   - Any other patterns or anti-patterns you notice from the descriptions?
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 12 — PROJECT DIRECTORY STRUCTURE (top-level)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+national-weather-platform/
+├── ai-engine/
+│   ├── classification/
+│   │   ├── classifier.py          # WeatherClassifier (TF-IDF + LR)
+│   │   └── train.py               # Training script (210 samples)
+│   ├── verification/
+│   │   └── verifier.py            # Credibility scoring engine
+│   ├── deduplication/
+│   │   └── deduplicator.py        # Sentence Transformers duplicate check
+│   ├── trained_models/
+│   │   ├── classifier_v1.joblib   # Trained model (72 KB)
+│   │   └── classifier_v1_evaluation.json
+│   └── tests/
+│       └── test_ai_modules.py     # 14/14 passing
+├── backend/
+│   ├── app/
+│   │   ├── api/v1/endpoints/      # auth, weather, reports, stations,
+│   │   │                          # analytics, admin_reports, ai, ws
+│   │   ├── core/                  # config.py, security.py
+│   │   ├── database/              # session.py (SQLAlchemy engine)
+│   │   ├── middleware/            # logging, CORS
+│   │   ├── models/                # 12 SQLAlchemy models
+│   │   ├── schemas/               # Pydantic schemas
+│   │   ├── services/              # business logic layer
+│   │   └── main.py                # FastAPI app entrypoint
+│   ├── migrations/                # Alembic migration
+│   ├── tests/                     # test_health, test_auth, test_reports, test_ai
+│   ├── Dockerfile
+│   └── requirements.txt
+├── data-pipeline/
+│   ├── kafka/                     # topics.py, producer.py, consumer.py
+│   ├── producers/
+│   │   └── weather_api_producer.py  # OpenWeatherMap + simulated fallback
+│   ├── consumers/
+│   │   ├── main_consumer.py       # Kafka → DB + AI pipeline
+│   │   └── mqtt_kafka_bridge.py   # MQTT → Kafka
+│   ├── mqtt/
+│   │   └── simulated_stations.py  # 5 simulated IoT stations
+│   ├── Dockerfile
+│   └── requirements.txt
+├── frontend/
+│   ├── app/                       # Next.js 14 App Router pages
+│   │   ├── page.tsx               # landing
+│   │   ├── dashboard/page.tsx
+│   │   ├── map/page.tsx
+│   │   ├── report/page.tsx
+│   │   ├── analytics/page.tsx
+│   │   ├── admin/page.tsx
+│   │   ├── auth/login/page.tsx
+│   │   ├── auth/register/page.tsx
+│   │   └── events/[id]/page.tsx
+│   ├── components/
+│   │   ├── map/MapContent.tsx     # Leaflet (SSR disabled)
+│   │   └── ui/                    # shared components
+│   ├── hooks/
+│   │   └── useWebSocket.ts        # WS hook with auto-reconnect
+│   ├── services/                  # API client helpers
+│   ├── types/                     # TypeScript type definitions
+│   └── next.config.mjs
+├── infrastructure/
+│   ├── database/init.sql          # PostGIS + pgvector + TimescaleDB init
+│   └── docker/mosquitto.conf
+├── scripts/
+│   ├── seed.py                    # Demo data seeder
+│   ├── create_topics.ps1
+│   └── create_topics.sh
+├── docs/
+│   └── ARCHITECTURE.md
+├── docker-compose.yml             # 11 services
+├── .env.example
+└── README.md
+
+================================================================================
+END OF PROJECT SUMMARY PROMPT
+================================================================================

@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-navy: #0f172a;
+    --color-navy-800: #1e293b;
+    --color-navy-700: #334155;
+    --color-accent: #3b82f6;
+    --color-accent-hover: #2563eb;
+  }
+
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    @apply bg-slate-950 text-slate-100 antialiased;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-slate-900 border border-slate-800 rounded-xl p-5;
+  }
+
+  .btn-primary {
+    @apply bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg transition-colors;
+  }
+
+  .btn-secondary {
+    @apply bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium px-4 py-2 rounded-lg transition-colors;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .badge-blue { @apply badge bg-blue-900/50 text-blue-300 border border-blue-800; }
+  .badge-green { @apply badge bg-green-900/50 text-green-300 border border-green-800; }
+  .badge-yellow { @apply badge bg-yellow-900/50 text-yellow-300 border border-yellow-800; }
+  .badge-red { @apply badge bg-red-900/50 text-red-300 border border-red-800; }
+  .badge-orange { @apply badge bg-orange-900/50 text-orange-300 border border-orange-800; }
+  .badge-slate { @apply badge bg-slate-800 text-slate-300 border border-slate-700; }
+}
