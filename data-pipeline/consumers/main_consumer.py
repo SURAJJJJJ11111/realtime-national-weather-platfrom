@@ -170,6 +170,10 @@ def _lookup_cross_source_context(session, lat: Optional[float], lon: Optional[fl
         "daily_temp_max": None,
         "climatology_mean": None,
         "climatology_std": None,
+        "nasa_climatology_mean": None,
+        "nasa_climatology_std": None,
+        "nasa_daily_temp_min": None,
+        "nasa_daily_temp_max": None,
     }
     window_start = dt - timedelta(hours=2)
     window_end = dt + timedelta(hours=2)
@@ -233,7 +237,7 @@ def _lookup_cross_source_context(session, lat: Optional[float], lon: Optional[fl
             logger.debug("API cross-source lookup skipped: %s", e)
 
     try:
-        from verification.climatology import get_city_doy_climatology
+        from verification.climatology import get_city_doy_climatology, get_nasa_city_doy_climatology
         clim = get_city_doy_climatology(city, dt)
         if clim:
             ctx["climatology_mean"] = clim.get("mean")
@@ -242,6 +246,12 @@ def _lookup_cross_source_context(session, lat: Optional[float], lon: Optional[fl
                 ctx["daily_temp_min"] = clim.get("min")
             if ctx["daily_temp_max"] is None:
                 ctx["daily_temp_max"] = clim.get("max")
+        nasa_clim = get_nasa_city_doy_climatology(city, dt)
+        if nasa_clim:
+            ctx["nasa_climatology_mean"] = nasa_clim.get("mean")
+            ctx["nasa_climatology_std"] = nasa_clim.get("std")
+            ctx["nasa_daily_temp_min"] = nasa_clim.get("min")
+            ctx["nasa_daily_temp_max"] = nasa_clim.get("max")
     except Exception as e:
         logger.debug("Climatology lookup skipped: %s", e)
 
@@ -414,6 +424,10 @@ def handle_citizen_report(payload: dict, classifier, verifier, session) -> bool:
                 daily_temp_max=ctx["daily_temp_max"],
                 custom_weights=weights,
                 custom_thresholds=thresholds,
+                nasa_climatology_mean=ctx["nasa_climatology_mean"],
+                nasa_climatology_std=ctx["nasa_climatology_std"],
+                nasa_daily_temp_min=ctx["nasa_daily_temp_min"],
+                nasa_daily_temp_max=ctx["nasa_daily_temp_max"],
             )
             credibility_score = v_result.credibility_score
             verification_outcome = v_result.outcome

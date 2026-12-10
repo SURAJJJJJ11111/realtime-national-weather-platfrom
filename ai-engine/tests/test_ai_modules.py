@@ -90,6 +90,47 @@ class TestCredibilityVerifier:
         # delta > 20 → score -= 0.3
         assert r.physical_plausibility_score <= 0.7
 
+    def test_nasa_power_multi_source_climatology_envelope(self):
+        """Multi-source climatology (Open-Meteo + NASA POWER) forms a conservative envelope."""
+        r = compute_credibility(
+            "Warm afternoon in Delhi with clear skies.",
+            declared_lat=28.61,
+            declared_lon=77.21,
+            state="Delhi",
+            reported_temp=26.0,
+            climatology_mean=25.0,
+            climatology_std=2.0,
+            daily_temp_min=18.0,
+            daily_temp_max=32.0,
+            nasa_climatology_mean=26.2,
+            nasa_climatology_std=2.1,
+            nasa_daily_temp_min=17.5,
+            nasa_daily_temp_max=33.0,
+        )
+        assert r.outcome == "accepted"
+        assert r.nasa_reference_temp == pytest.approx(26.2, abs=0.01)
+        assert r.physical_plausibility_score == pytest.approx(1.0, abs=0.01)
+
+    def test_nasa_power_extreme_zscore_penalized(self):
+        """Claiming 49°C when both Open-Meteo and NASA POWER climatology are ~14°C is penalized."""
+        r = compute_credibility(
+            "Severe heatwave reported in January.",
+            declared_lat=28.61,
+            declared_lon=77.21,
+            state="Delhi",
+            reported_temp=49.0,
+            climatology_mean=14.0,
+            climatology_std=2.0,
+            daily_temp_min=5.0,
+            daily_temp_max=22.0,
+            nasa_climatology_mean=14.5,
+            nasa_climatology_std=2.2,
+            nasa_daily_temp_min=6.0,
+            nasa_daily_temp_max=23.0,
+        )
+        assert r.physical_plausibility_score < 0.5
+        assert "NASA POWER climatology" in r.explanation
+
 
 class TestClassifier:
     @pytest.fixture(scope="module")

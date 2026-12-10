@@ -2,6 +2,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
+import { extractErrorMessage } from "@/lib/apiError";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -25,8 +26,8 @@ export default function RegisterPage() {
         body: JSON.stringify({ full_name: fullName, username, email, password }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail ?? "Registration failed");
+        const data: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(data.detail, "Registration failed"));
       }
       setDone(true);
     } catch (err: unknown) {
@@ -59,7 +60,7 @@ export default function RegisterPage() {
             </div>
             <div>
               <label htmlFor="reg-user" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">Username</label>
-              <input id="reg-user" type="text" required value={username} onChange={(e) => setUsername(e.target.value)} className={inputCls} />
+              <input id="reg-user" type="text" required minLength={3} maxLength={50} pattern="[a-zA-Z0-9_-]+" title="3–50 characters: letters, digits, underscores, or hyphens (no spaces)" value={username} onChange={(e) => setUsername(e.target.value)} className={inputCls} />
             </div>
             <div>
               <label htmlFor="reg-email" className="block text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">Email</label>

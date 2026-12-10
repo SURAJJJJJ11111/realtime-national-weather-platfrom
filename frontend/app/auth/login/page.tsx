@@ -2,6 +2,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
+import { extractErrorMessage } from "@/lib/apiError";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -23,8 +24,8 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail ?? "Invalid email or password");
+        const data: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(data.detail, "Invalid email or password"));
       }
       await res.json();
       window.location.href = "/admin";

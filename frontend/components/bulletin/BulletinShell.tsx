@@ -69,6 +69,7 @@ export default function BulletinShell({
     { href: "/alerts", label: t.navAlerts },
     { href: "/map", label: "Map" },
     { href: "/station", label: t.navStations },
+    { href: "/predictions", label: t.navPredictions },
     { href: "/report", label: t.navReport },
     { href: "/admin", label: t.navAdmin },
   ];

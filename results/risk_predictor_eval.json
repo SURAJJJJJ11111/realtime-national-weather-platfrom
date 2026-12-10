@@ -1,0 +1,30 @@
+{
+  "generated_at": "2026-12-03T08:03:01.276959+00:00",
+  "algorithm": "GradientBoostingClassifier(n_estimators=100, max_depth=3)",
+  "train_period": "2015-01-01 to 2020-12-31",
+  "test_period": "2023-01-01 to 2024-12-31",
+  "train_samples": 65760,
+  "test_samples": 21930,
+  "accuracy": 0.9595,
+  "macro_f1": 0.9152,
+  "per_class": {
+    "low": {
+      "precision": 0.9804,
+      "recall": 0.9826,
+      "f1": 0.9815,
+      "support": 17270
+    },
+    "moderate": {
+      "precision": 0.877,
+      "recall": 0.8693,
+      "f1": 0.8731,
+      "support": 3519
+    },
+    "high": {
+      "precision": 0.8941,
+      "recall": 0.8878,
+      "f1": 0.8909,
+      "support": 1141
+    }
+  }
+}

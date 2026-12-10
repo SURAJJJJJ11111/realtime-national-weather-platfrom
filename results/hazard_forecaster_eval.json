@@ -1,0 +1,159 @@
+{
+  "generated_at": "2026-12-03T08:47:15.448190+00:00",
+  "version": "hazard-cal-v1",
+  "algorithm": "GradientBoostingClassifier(n_estimators=80, max_depth=3) + CalibratedClassifierCV(sigmoid, prefit)",
+  "split_protocol": {
+    "train": "2015-01-01 to 2020-12-31",
+    "calibration": "2021-01-01 to 2022-12-31",
+    "test": "2023-01-01 to 2024-12-31",
+    "leakage_guard": "strictly lagged features at day t predicting day t+h; climatology computed on 2015-2020 only"
+  },
+  "thresholds": {
+    "heavy_rainfall": "daily_precipitation >= 25.0 mm",
+    "extreme_heat": "temp_max >= 40.0 C or temp_mean >= 35.0 C",
+    "extreme_cold": "temp_min <= 8.0 C or temp_mean <= 12.0 C",
+    "strong_winds": "wind_speed_mean >= 22.0 km/h"
+  },
+  "metrics": {
+    "heavy_rainfall": {
+      "24h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10950,
+        "test_positive_rate": 0.0354,
+        "brier_score": 0.0283,
+        "ece_10bin": 0.012,
+        "roc_auc": 0.92,
+        "pr_auc": 0.3387,
+        "f1_at_0_5": 0.0299
+      },
+      "48h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10935,
+        "test_positive_rate": 0.0355,
+        "brier_score": 0.0313,
+        "ece_10bin": 0.0078,
+        "roc_auc": 0.8766,
+        "pr_auc": 0.2075,
+        "f1_at_0_5": 0.0049
+      },
+      "72h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10920,
+        "test_positive_rate": 0.0355,
+        "brier_score": 0.0311,
+        "ece_10bin": 0.0019,
+        "roc_auc": 0.8534,
+        "pr_auc": 0.1951,
+        "f1_at_0_5": 0.0051
+      }
+    },
+    "extreme_heat": {
+      "24h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10950,
+        "test_positive_rate": 0.0448,
+        "brier_score": 0.014,
+        "ece_10bin": 0.0034,
+        "roc_auc": 0.9923,
+        "pr_auc": 0.8599,
+        "f1_at_0_5": 0.7811
+      },
+      "48h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10935,
+        "test_positive_rate": 0.0449,
+        "brier_score": 0.0189,
+        "ece_10bin": 0.0068,
+        "roc_auc": 0.9858,
+        "pr_auc": 0.7598,
+        "f1_at_0_5": 0.6592
+      },
+      "72h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10920,
+        "test_positive_rate": 0.045,
+        "brier_score": 0.0216,
+        "ece_10bin": 0.0071,
+        "roc_auc": 0.9814,
+        "pr_auc": 0.6813,
+        "f1_at_0_5": 0.6072
+      }
+    },
+    "extreme_cold": {
+      "24h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10950,
+        "test_positive_rate": 0.0277,
+        "brier_score": 0.0065,
+        "ece_10bin": 0.0026,
+        "roc_auc": 0.9942,
+        "pr_auc": 0.9095,
+        "f1_at_0_5": 0.8231
+      },
+      "48h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10935,
+        "test_positive_rate": 0.0273,
+        "brier_score": 0.0096,
+        "ece_10bin": 0.0028,
+        "roc_auc": 0.9941,
+        "pr_auc": 0.8335,
+        "f1_at_0_5": 0.7213
+      },
+      "72h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10920,
+        "test_positive_rate": 0.027,
+        "brier_score": 0.0106,
+        "ece_10bin": 0.003,
+        "roc_auc": 0.9926,
+        "pr_auc": 0.8006,
+        "f1_at_0_5": 0.7207
+      }
+    },
+    "strong_winds": {
+      "24h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10950,
+        "test_positive_rate": 0.0158,
+        "brier_score": 0.0083,
+        "ece_10bin": 0.0024,
+        "roc_auc": 0.9744,
+        "pr_auc": 0.6659,
+        "f1_at_0_5": 0.5532
+      },
+      "48h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10935,
+        "test_positive_rate": 0.0158,
+        "brier_score": 0.0124,
+        "ece_10bin": 0.004,
+        "roc_auc": 0.9297,
+        "pr_auc": 0.3217,
+        "f1_at_0_5": 0.2044
+      },
+      "72h": {
+        "train_samples": 32880,
+        "calibration_samples": 10950,
+        "test_samples": 10920,
+        "test_positive_rate": 0.0158,
+        "brier_score": 0.0128,
+        "ece_10bin": 0.0034,
+        "roc_auc": 0.9148,
+        "pr_auc": 0.2961,
+        "f1_at_0_5": 0.0942
+      }
+    }
+  }
+}

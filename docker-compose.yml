@@ -120,7 +120,7 @@ services:
       - upload_data:/app/uploads
     networks:
       - nwip_net
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
 
   # ─── Frontend ───────────────────────────────────────────────
   frontend:

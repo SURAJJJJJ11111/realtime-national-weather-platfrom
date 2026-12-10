@@ -1,0 +1,63 @@
+You are a senior product & research presentation designer. Create a clear, compelling, 12-slide capstone/IEEE presentation deck (slide-by-slide title, bullet points, speaker notes, and suggested visuals/charts) for the **National Weather Intelligence Platform (NWIP / SIH26069)** using ONLY the verified facts and numbers below.
+
+================================================================================
+SLIDE DECK SPECIFICATION (12 SLIDES)
+================================================================================
+- Audience: Capstone Evaluation Jury / IEEE Technical Reviewers
+- Tone: Crisp, evidence-driven, visual-first (minimal text per slide, clear metrics)
+
+Slide 1 — Title Slide:
+  - National Weather Intelligence Platform (NWIP / SIH26069)
+  - Multi-Source Live Telemetry, Hardware IoT & NASA POWER Cross-Dataset Verification
+
+Slide 2 — Problem Statement:
+  - Fragmented weather monitoring in India: unverified citizen reports, noisy social claims, single-API grid bias, and lack of real-time hardware-to-cloud validation.
+
+Slide 3 — System Architecture (End-to-End):
+  - 4 Ingestion Sources: OpenWeatherMap Live API (36 cities / 35 states & UTs, 5-min polling), Real Arduino Hardware (`ARDUINO_01` over USB Serial `COM5`), Simulated IoT Nodes (`[S]` isolated), Citizen Reports (`/report`).
+  - Streaming & Storage: Kafka + Mosquitto MQTT + Redis + PostgreSQL/PostGIS/TimescaleDB/pgvector + FastAPI + Next.js 14.
+
+Slide 4 — Live Hardware Integration (Arduino + Strict Real vs Simulated Separation):
+  - Physical Arduino sensor connected via USB Serial (`scripts/arduino_serial_bridge.py` -> `POST /api/v1/stations/data`).
+  - Registered as `ARDUINO_01` (`is_simulated = false`), streaming live Temperature (°C) & Humidity (%).
+  - Strict separation from 5 simulated test stations (`is_simulated = true`) so synthetic data never contaminates real hardware metrics.
+
+Slide 5 — Interactive Web Platform Demo Highlights:
+  - National Weather Overview (`/`): India Leaflet map with in-map State -> City drill-down filter & auto-zoom, 60s auto-refresh, live OpenWeatherMap feed across all Indian states.
+  - Stations & Analytics (`/station`, `/analytics`): 24h/7d Tufte small-multiple time-series + NASA POWER vs Open-Meteo historical comparison charts.
+  - Moderation Queue (`/admin`): Keyboard-driven review (`[A]/[F]/[R]`) with audit trail, JWT + CSRF protection, EXIF-stripped photo uploads.
+
+Slide 6 — NASA POWER + Open-Meteo Historical Dataset (2015–2024):
+  - 15 Indian cities × 3,653 days = 54,795 daily records per source (0 missing, 0 duplicates).
+  - Standardized 7 meteorological variables (Temperature mean/max/min, Humidity, Precipitation, Wind Speed km/h, Surface Pressure hPa).
+  - Visual: `results/figures/nasa_power/fig1_dataset_comparison.png` & `fig7_historical_weather_comparison.png`.
+
+Slide 7 — AI/ML Pipeline: Classification & Semantic Deduplication:
+  - Event Classifier (7 classes): `char_ngram_linear_svc` achieves `0.8061 ± 0.0074` Accuracy and `0.7498 ± 0.0147` Macro-F1 (7,010 messages).
+  - Semantic Deduplication: `sbert_with_gates` (`all-MiniLM-L6-v2` + spatial/time gates) achieves `1.0000` F1 and `1.0000` ROC-AUC on 700 unseen paraphrase pairs.
+  - Kafka Pipeline Load Test: `0.0%` message loss up to `200 msgs/s` (p50 `1.99 ms`, p99 `3.35 ms`).
+
+Slide 8 — Cross-Dataset Validation Protocol (Zero Leakage):
+  - Chronological split: Train (2015–2020), Validation (2021–2022, 5% FPR threshold tuning), Test (2023–2024 held-out).
+  - Climatology computed strictly from Train split.
+  - Honest disclosure: synthetic temperature perturbations (`[4, 40] °C`, 5 seeds) used to benchmark anomaly detection (not real citizen misinformation).
+
+Slide 9 — Cross-Dataset Generalization Results:
+  - In-domain (`OM -> OM`, `NASA -> NASA`): `0.965–0.968` Macro-F1, `0.987–0.996` ROC-AUC.
+  - Cross-domain shift (`OM -> NASA`): FPR doubles (`0.0541 -> 0.1135`), Macro-F1 drops to `0.9332`.
+  - Combined multi-source training restores generalization on BOTH domains (`0.9657` on OM, `0.9628` on NASA; FPR `0.0483–0.0542`).
+  - Visual: `results/figures/nasa_power/fig2_model_performance.png`, `fig3_roc_pr_curves.png`, `fig5_cross_dataset_generalization.png`.
+
+Slide 10 — Credibility Verifier Ablation Study:
+  - Comparing Open-Meteo Only vs NASA POWER Only vs Multi-Source (Open-Meteo + NASA POWER envelope) in `ai-engine/verification/verifier.py`.
+  - Multi-Source achieves highest Precision (`0.9770` vs `0.9668`) and reduces False Positive Rate by **32.3% relative** (`0.0334 -> 0.0226`).
+  - Visual: `results/figures/nasa_power/fig6_ablation_study.png`.
+
+Slide 11 — Limitations & Responsible Engineering Controls:
+  - Gridded products (~0.1°–0.5°) are not independent ground truth; agreement between them is not treated as confirmation.
+  - Synthetic perturbations benchmark physical plausibility, not real human misinformation.
+  - Multi-day physical hardware logging (`eval_verifier.py`, `eval_station.py`) is ongoing.
+
+Slide 12 — Conclusion & Future Work:
+  - Summary of contributions: full-stack real-time platform, live Arduino USB-to-cloud telemetry, 35-state/UT OWM coverage, and empirically validated multi-source credibility scoring.
+  - Future work: multi-week ESP32/Arduino field dataset evaluation, real citizen misinformation corpus annotation, and IMD radar/satellite integration.

@@ -1,30 +1,53 @@
 """
 Per-city, day-of-year climatology lookup helper.
-Climatology JSON is generated from Open-Meteo historical archive API
-via experiments/fetch_climatology.py.
+Supports Open-Meteo historical archive (ai-engine/data/climatology.json)
+and NASA POWER historical archive (ai-engine/data/nasa_power_climatology.json).
 """
 import json
 import os
 from datetime import datetime, timezone
 from typing import Optional
 
-_CLIMATOLOGY_PATH = os.path.join(
+_DATA_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data",
-    "climatology.json",
 )
-_cache: Optional[dict] = None
+_CLIMATOLOGY_PATH = os.path.join(_DATA_DIR, "climatology.json")
+_NASA_CLIMATOLOGY_PATH = os.path.join(_DATA_DIR, "nasa_power_climatology.json")
+
+_cache: dict[str, dict] = {}
+
+_CITY_ALIASES = {
+    "bangalore": "bengaluru",
+    "bengaluru": "bangalore",
+    "new delhi": "delhi",
+}
 
 
 def load_climatology(path: str = _CLIMATOLOGY_PATH) -> dict:
-    global _cache
-    if _cache is not None:
-        return _cache
+    if path in _cache:
+        return _cache[path]
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
-            _cache = json.load(f)
-        return _cache
+            _cache[path] = json.load(f)
+        return _cache[path]
     return {}
+
+
+def load_nasa_climatology(path: str = _NASA_CLIMATOLOGY_PATH) -> dict:
+    return load_climatology(path)
+
+
+def _lookup_city(data: dict, city: str, doy: str) -> Optional[dict]:
+    city_key = city.strip().lower()
+    candidates = [city_key]
+    if city_key in _CITY_ALIASES:
+        candidates.append(_CITY_ALIASES[city_key])
+    for cand in candidates:
+        for k, v in data.items():
+            if k.lower() == cand:
+                return v.get(doy)
+    return None
 
 
 def get_city_doy_climatology(
@@ -34,7 +57,7 @@ def get_city_doy_climatology(
 ) -> Optional[dict]:
     """
     Return {"mean": float, "std": float, "min": float, "max": float}
-    for the given city and day-of-year (1..366), or None if unavailable.
+    for the given city and day-of-year (1..366) from Open-Meteo, or None if unavailable.
     """
     if not city:
         return None
@@ -42,8 +65,26 @@ def get_city_doy_climatology(
     if not data:
         return None
     doy = str((dt or datetime.now(timezone.utc)).timetuple().tm_yday)
-    city_key = city.strip().lower()
-    for k, v in data.items():
-        if k.lower() == city_key:
-            return v.get(doy)
-    return None
+    return _lookup_city(data, city, doy)
+
+
+def get_nasa_city_doy_climatology(
+    city: Optional[str],
+    dt: Optional[datetime] = None,
+    path: str = _NASA_CLIMATOLOGY_PATH,
+) -> Optional[dict]:
+    """
+    Return NASA POWER per-city / day-of-year climatology dict, or None if unavailable.
+    """
+    return get_city_doy_climatology(city, dt=dt, path=path)
+
+
+def get_multi_source_doy_climatology(
+    city: Optional[str],
+    dt: Optional[datetime] = None,
+) -> dict[str, Optional[dict]]:
+    """Return both Open-Meteo and NASA POWER day-of-year climatology entries."""
+    return {
+        "open_meteo": get_city_doy_climatology(city, dt=dt),
+        "nasa_power": get_nasa_city_doy_climatology(city, dt=dt),
+    }

@@ -1,7 +1,7 @@
 {
   "model": "classifier_v1",
   "algorithm": "TF-IDF (1\u20132 gram, 10K features) + Logistic Regression (balanced)",
-  "trained_at": "2026-11-27T04:10:22.848630+00:00",
+  "trained_at": "2026-11-29T09:27:22.690477+00:00",
   "dataset": {
     "total_samples": 210,
     "train": 168,
@@ -19,8 +19,8 @@
     "note": "Synthetic seed dataset. Expand with real reports in Phase 5+."
   },
   "validation": {
-    "accuracy": 0.9524,
-    "macro_f1": 0.951,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
     "confusion_matrix": [
       [
         3,
@@ -42,8 +42,8 @@
       ],
       [
         0,
-        1,
-        2,
+        0,
+        3,
         0,
         0,
         0,
@@ -88,31 +88,31 @@
     ]
   },
   "test": {
-    "accuracy": 0.9048,
-    "macro_f1": 0.902,
+    "accuracy": 0.8095,
+    "macro_f1": 0.8082,
     "confusion_matrix": [
       [
-        3,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
-        0,
-        2,
-        0,
-        0,
+        1,
+        1,
         0,
         1,
+        0,
+        0,
         0
       ],
       [
         0,
-        0,
         3,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        2,
         0,
         0,
         0,

@@ -1,0 +1,873 @@
+================================================================================
+NATIONAL WEATHER INTELLIGENCE PLATFORM (NWIP / SIH26069)
+EXHAUSTIVE TECHNICAL ARCHITECTURE, AI/ML, DATA, HARDWARE & AUDIT DOCUMENT
+================================================================================
+Document File        : detail.txt (Project Root)
+Generated At         : 2026-12-03T14:15:00+05:30
+Project Version      : 1.0.0 (backend/app/core/config.py:11; frontend/package.json:3)
+Git Commit Hash      : 11f7689 (verified via `git rev-parse --short HEAD`)
+Security Notice      : All API keys, database passwords, JWT secrets, and TLS private keys are redacted.
+
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+
+1.1 Full Project Name and Problem Statement ID
+- Project Name: National Weather Intelligence Platform (NWIP)
+- Problem Statement / Reference ID: SIH26069 (Smart India Hackathon / Capstone Project)
+- Subtitle in UI: "Synoptic Weather Bulletin & Observation Record" (`frontend/lib/bulletin.ts:6`)
+
+1.2 Abstract and Executive Summary
+The National Weather Intelligence Platform (NWIP) is an end-to-end, full-stack, multi-source meteorological intelligence, crowdsourced hazard verification, IoT hardware telemetry, and machine-learning risk forecasting platform tailored for India (28 States and 8 Union Territories across 749 districts). Unlike conventional weather dashboards that passively mirror a single external API, NWIP fuses four live/user data ingestion channels—(1) quota-guarded OpenWeatherMap district polling, (2) real physical Arduino USB-serial weather station telemetry, (3) simulated MQTT/API test nodes strictly segregated via `is_simulated=true`, and (4) Kafka-streamed citizen hazard reports—with 10 years (2015–2024) of historical gridded reanalysis data from NASA POWER and Open-Meteo (54,795 daily records per source across 15 benchmark Indian cities).
+
+On top of this data fabric, NWIP executes five distinct intelligent processing modules:
+1. NLP Weather Event Classification (`TF-IDF` + `LogisticRegression` in production; benchmarked against `LinearSVC` and `char_ngram_linear_svc`).
+2. Semantic Duplicate Detection (`all-MiniLM-L6-v2` 384-dim embeddings + `pgvector` cosine similarity + 50 km Haversine geographic gate + 24-hour temporal gate).
+3. Multi-Source Credibility Verification (4-criteria weighted scoring combining NLP text plausibility, reporter reliability, geographic consistency, and physical/climatological plausibility against live APIs and NASA POWER + Open-Meteo Day-of-Year envelopes).
+4. Real-Time Weather Hazard Risk Classification (`GradientBoostingClassifier` `risk-gb-v1`, 95.95% test accuracy, 0.9152 Macro-F1 on 2023–2024 held-out records).
+5. Calibrated Multi-Horizon Future Hazard Forecasting (`hazard-cal-v1`, 12 `CalibratedClassifierCV` sigmoid-calibrated `GradientBoostingClassifier` models predicting `heavy_rainfall`, `extreme_heat`, `extreme_cold`, and `strong_winds` at +24h/+48h/+72h) combined with live Open-Meteo 72-hour hourly forecasts.
+
+1.3 Problem Statement
+Conventional public weather portals suffer from three structural gaps:
+1. Single-source opacity: Official gridded forecasts or commercial APIs rarely expose cross-source disagreement, historical anomaly baselines, or hyperlocal ground-sensor validation.
+2. Unverified crowdsourcing: Citizen hazard reports during floods, heatwaves, or storms are prone to duplication, exaggeration, coordinate spoofing, and spam unless verified against physical laws and real-time observations.
+3. Disconnected risk & forecasting: Raw meteorological variables (temperature, humidity, pressure, wind, rainfall) are difficult for citizens and local moderators to interpret as actionable hazard risk levels or calibrated future probabilities.
+
+1.4 Background and Motivation
+India experiences diverse, high-impact meteorological hazards—monsoon cloudbursts, urban flooding, severe heatwaves (>45 °C in Rajasthan/Vidarbha), Himalayan cold waves (<0 °C), dust storms, and cyclonic winds. Official India Meteorological Department (IMD) bulletins are authoritative at synoptic scales, while low-cost IoT sensors (Arduino/ESP32) and citizen reports provide hyperlocal visibility if properly validated. NWIP bridges this gap by combining Survey-of-India-aligned district GIS mapping, real hardware telemetry, historical reanalysis baselines, and calibrated ML inference in a unified operational console.
+
+1.5 Existing Problems in Conventional Weather Monitoring Systems
+- Coarse spatial granularity when relying solely on sparse synoptic stations.
+- No automated cross-checking of citizen-submitted hazard reports against physical bounds, local climatology, and live API/IoT sensors.
+- Mixing simulated/test telemetry with real sensor streams without explicit provenance flags.
+- Presenting uncalibrated classifier confidence scores as true disaster probabilities, or leaking future observations into historical anomaly baselines.
+
+1.6 Proposed Solution
+NWIP implements a containerized 10-service architecture (`docker-compose.yml`) backed by PostgreSQL 16 + PostGIS + TimescaleDB + pgvector, Apache Kafka, Eclipse Mosquitto MQTT (TLS 8883), Redis Pub/Sub, FastAPI, and Next.js 14. Every observation, event, and alert carries explicit provenance (`OpenWeatherMap API`, `Arduino Hardware`, `Simulated IoT [S]`, `Citizen Report`, `Platform Advisory`), and current-condition risk confidence is strictly separated from forecast-based risk projections and calibrated future hazard probabilities.
+
+1.7 Project Objectives
+1. Ingest and normalize real-time weather across all 36 Indian States/UTs within OpenWeatherMap free-tier limits (`<= 45 calls/min`, `<= 25,000 calls/24h`).
+2. Integrate physical Arduino USB-serial weather hardware (`is_simulated=false`) alongside isolated simulated IoT nodes (`is_simulated=true`).
+3. Build a fault-tolerant Kafka + MQTT streaming pipeline for citizen reports and sensor telemetry with WebSocket live broadcast via Redis.
+4. Implement NLP event classification, semantic duplicate detection, and multi-source credibility verification grounded in 2015–2024 NASA POWER + Open-Meteo climatology.
+5. Train and deploy ML hazard risk classification (`risk-gb-v1`) and calibrated 24h–72h future hazard forecasting (`hazard-cal-v1`) integrated with Open-Meteo hourly forecasts.
+6. Provide a responsive, bilingual (English/Hindi), light/dark-mode GIS dashboard with moderation workflows and audit logging.
+
+1.8 Scope and Target Users
+- Citizens: View live district conditions, active warnings, 72h hazard forecasts, and submit geo-tagged weather reports (`/report`).
+- Disaster Moderators & Administrators: Review pending/flagged citizen reports with AI credibility explanations, approve/reject high-severity events via keyboard shortcuts (`[A]`/`[F]`/`[R]`), monitor station health, and inspect audit logs (`/admin`).
+- Researchers & Evaluators: Analyze 2015–2024 NASA POWER vs. Open-Meteo cross-dataset comparisons (`/station`, `/analytics`) and ML model calibration/feature-importance analytics (`/predictions`).
+
+1.9 Real-World Applications
+- Municipal/district disaster management situational awareness and early heatwave/cold-wave/rainfall watch generation.
+- Hyperlocal IoT weather station monitoring with hardware-vs-simulation segregation.
+- Crowdsourced monsoon flood/storm verification with automated spam and physical-impossibility filtering.
+
+1.10 Unique Selling Points
+- Real physical Arduino USB-serial hardware (`ARDUINO_01`) feeding live PostgreSQL/TimescaleDB alongside 749-district OpenWeatherMap polling.
+- Strict separation of real vs. simulated data (`is_simulated` flag, `[S]` UI badge) and explicit `issued_by`/`data_source` provenance on all advisories.
+- Multi-source historical reanalysis (109,590 combined daily records from NASA POWER + Open-Meteo) preventing single-dataset shift (verified in `results/nasa_cross_dataset_eval.json` and `results/nasa_ablation_eval.json`).
+- Honest separation of Snapshot Classification Confidence, Forecast-Projected Risk Score, and Calibrated Future Hazard Probability.
+
+1.11 Research Contributions and Innovation
+- Empirical demonstration of cross-dataset distribution shift when training anomaly detectors on Open-Meteo alone and testing on NASA POWER (`OM -> NASA` doubles Gradient Boosting FPR from `0.0541` to `0.1135`, whereas combined multi-source training restores FPR to `0.0542` and multi-source verifier ablation reduces FPR by 32.3% relative from `0.0334` to `0.0226`). Note: Anomaly ablation uses synthetic perturbations `[4, 40] °C` rather than real annotated misinformation.
+- Chronological anti-leakage protocol (`2015–2020` train, `2021–2022` validation/calibration, `2023–2024` test) across both anomaly verification and 24h–72h hazard forecasting.
+
+1.12 Complete List of Implemented Features
+- Interactive Survey-of-India 36-unit GeoJSON Leaflet map (`/`, `/map`) with external State/District dropdowns, zoom-dependent markers, temperature heatmap + legend, and selectable Temperature, Rainfall, Humidity, Wind, and Alert layers.
+- 749-district OpenWeatherMap poller with 60-minute freshness cache and hard 45/min & 25k/24h quota caps (`backend/app/services/live_weather_poller.py`).
+- Arduino USB Serial bridge (`scripts/arduino_serial_bridge.py`) auto-detecting COM ports and streaming live temperature/humidity to `POST /api/v1/stations/data`.
+- Automated Threshold Advisory Engine (`backend/app/services/advisory_engine.py`) creating `WeatherEvent` and `Alert` records with safety recommendations and 6-hour expiry.
+- Citizen Report submission (`/report`) -> Kafka (`weather.citizen`) -> AI classification + SBERT deduplication + credibility verification -> WebSocket fanout.
+- Events (`/events`, `/events/[id]`) and Alerts (`/alerts`) pages with live WebSocket updates, `AutoRefreshBadge` countdowns, search/filters, CSV export, and source breakdown (`citizen`, `iot`, `api`, `social`).
+- Stations & Historical Analytics (`/station`, `/analytics`) with 24h/7d Tufte SVG small multiples and Recharts 2015–2024 NASA POWER vs. Open-Meteo comparison.
+- ML Predictions & 72h Forecasting (`/predictions`) with live 755-location inference, 4 Recharts model analytics graphs, Open-Meteo 72h hourly forecast (`+6h`, `+12h`, `+24h`, `+48h`, `+72h`), calibrated 4-hazard probabilities, escalation alerts, and interactive What-If simulator.
+- JWT httpOnly cookie + CSRF-protected Auth (`/auth/login`, `/auth/register`) and Moderator/Admin console (`/admin`).
+
+1.13 Current Project Development Status
+- Core full-stack platform, 10-service Docker stack, 749-district OWM poller, Arduino serial bridge, Kafka/MQTT pipeline, AI classification/deduplication/verification/risk/forecasting endpoints, and all 14 Next.js App Router pages are implemented and verified running (`13/13` backend pytest tests passing, frontend TypeScript/ESLint/Next.js build passing with zero errors).
+- Specific limitations/partial items (e.g., `audit_logs`/`verification_results`/`duplicate_matches` currently at 0 rows in live DB, `mqtt_kafka_bridge` using `station-simulator` profile off by default, synthetic perturbation benchmarks) are audited in Section 22.
+
+================================================================================
+2. COMPLETE TECHNOLOGY STACK
+================================================================================
+
+2.1 Frontend Technologies (`frontend/package.json`)
+- Next.js `14.2.35` (App Router): React SSR/static framework; chosen for file-based routing (`frontend/app/`), fast builds, and TypeScript integration. Limitation: bind-mounted `next dev` on Windows Docker occasionally requires container restart after structural file edits.
+- React `^18` & React DOM `^18`: Component UI runtime with hooks (`useState`, `useEffect`, `useCallback`, `useMemo`, `useRef`).
+- TypeScript `^5` (`strict: true` in `tsconfig.json`): Compile-time type safety across API contracts and UI state.
+- Tailwind CSS `^3.4.4` + PostCSS `^8` + Autoprefixer `^10.0.1`: Utility-first styling supporting `darkMode: 'class'` light/dark themes.
+- Leaflet `^1.9.4` & `react-leaflet` `^4.2.1` (`@types/leaflet ^1.9.12`): Interactive GIS map rendering GeoJSON state boundaries, heatmaps, and zoom-dependent weather markers; loaded dynamically with `{ ssr: false }`.
+- Recharts `^2.12.7`: Responsive SVG charts (`BarChart`, `LineChart`, `ScatterChart`, `ComposedChart`) for historical climatology and ML analytics.
+- Lucide React `^1.77.0`, `axios ^1.7.2`, `clsx ^2.1.1`, `tailwind-merge ^2.3.0`: Iconography, HTTP utilities, and conditional class merging.
+
+2.2 Backend Technologies (`backend/requirements.txt`)
+- Python `3.12.16` (inside `nwip_backend` Docker container): Primary backend and AI runtime.
+- FastAPI `0.115.5` + Uvicorn `0.32.1` (`[standard]`): Async/sync REST & WebSocket framework with automatic OpenAPI docs (`/docs`).
+- SQLAlchemy `2.0.36` + Alembic `1.14.0` + `psycopg2-binary 2.9.10` + `asyncpg 0.30.0` + `geoalchemy2 0.17.1`: ORM, schema migrations, and PostGIS spatial column support.
+- Pydantic `2.10.1` + `pydantic-settings 2.6.1` + `email-validator 2.2.0`: Strict request/response schema validation and `.env` configuration.
+- Auth & Security: `python-jose[cryptography] 3.3.0` (HS256 JWT), `passlib[bcrypt] 1.7.4` + `bcrypt 4.2.1` (password hashing), `slowapi 0.1.9` (rate limiting), `Pillow 11.0.0` (EXIF/GPS metadata stripping on uploaded images).
+- Scheduling & HTTP: `apscheduler 3.10.4` (background OWM polling, advisory evaluation, expiry/retention jobs), `httpx 0.28.0` & `requests 2.32.3`, `tenacity 9.0.0` (retries), `structlog 24.4.0` (structured JSON logging).
+
+2.3 AI / Machine Learning Stack
+- `scikit-learn 1.5.2`: TF-IDF vectorization, `LogisticRegression`, `LinearSVC`, `GradientBoostingClassifier`, `CalibratedClassifierCV`, and evaluation metrics (`accuracy_score`, `f1_score`, `roc_auc_score`, `brier_score_loss`). Note: Host Python uses `1.9.1` while Docker container uses `1.5.2`; models used in production (`risk_predictor_v1.joblib`, `hazard_forecaster_v1.joblib`) were trained inside `nwip_backend` (`1.5.2`) for exact runtime compatibility.
+- `sentence-transformers 3.3.1` (`all-MiniLM-L6-v2`): 384-dimensional normalized sentence embeddings for semantic duplicate detection.
+- `pgvector 0.3.6`: Vector similarity extension for PostgreSQL HNSW indexing (`weather_reports.embedding`).
+- `pandas 2.2.3`, `numpy 2.0.2`, `joblib 1.4.2`: Feature engineering, vectorized array math, and model persistence.
+
+2.4 Databases, Streaming & Infrastructure (`docker-compose.yml`)
+- PostgreSQL 16 + TimescaleDB + PostGIS + pgvector (`timescale/timescaledb-ha:pg16`): Unified relational, geospatial (`SRID 4326`), time-series hypertable (`sensor_readings`), and vector database.
+- Apache Kafka + Zookeeper (`confluentinc/cp-kafka:7.6.0`, `confluentinc/cp-zookeeper:7.6.0`) + `kafka-python 2.0.2` + `provectuslabs/kafka-ui:latest`: Event-driven ingestion bus decoupling producers from AI processing.
+- Eclipse Mosquitto `2.0` + `paho-mqtt 2.1.0`: MQTT broker on ports `1883`, `8883` (TLS), and `9001` (WebSockets) for IoT devices.
+- Redis `7-alpine` + `redis 5.2.1`: Pub/Sub fanout (`weather.event`, `weather.alert`) bridging background workers/consumers to FastAPI WebSocket clients.
+- Hardware Bridge: `pyserial` (`scripts/arduino_serial_bridge.py`) on Windows host reading USB Serial (`COM5` @ `9600` baud).
+
+================================================================================
+3. COMPLETE SYSTEM ARCHITECTURE
+================================================================================
+
+3.1 High-Level System Architecture
+NWIP follows a layered event-driven and service-oriented architecture:
+1. Edge & External Sources: OpenWeatherMap REST API (749 Indian districts), Open-Meteo Forecast & Archive APIs, NASA POWER Archive API, Arduino USB-Serial Station (`ARDUINO_01`), MQTT IoT devices/simulators, and Browser Citizens/Moderators.
+2. Ingestion & Streaming Layer: FastAPI REST endpoints, APScheduler background pollers, Mosquitto MQTT broker -> `mqtt_kafka_bridge.py` -> Kafka (`weather.citizen`, `weather.api`, `weather.sensor`, `weather.verified`).
+3. Intelligence & Storage Layer: `main_consumer.py` & FastAPI AI endpoints invoking `ai-engine/` models (`classifier.py`, `deduplicator.py`, `verifier.py`, `predictor.py`, `forecaster.py`), persisting to PostgreSQL/PostGIS/TimescaleDB/pgvector, and publishing live updates to Redis Pub/Sub.
+4. Presentation Layer: Next.js 14 App Router dashboard consuming REST APIs and FastAPI WebSockets (`/api/v1/ws/events`, `/api/v1/ws/alerts`).
+
+3.2 High-Level Mermaid Architecture Diagram
+```mermaid
+flowchart LR
+    subgraph Sources["External & Edge Data Sources"]
+        OWM["OpenWeatherMap API (749 Districts)"]
+        OMF["Open-Meteo Forecast & Archive APIs"]
+        NASA["NASA POWER Daily Archive"]
+        ARD["Arduino Hardware (USB Serial COM5)"]
+        MQTT_DEV["MQTT IoT / Simulators"]
+        CIT["Citizen Browser (/report)"]
+    end
+
+    subgraph Streaming["Ingestion & Messaging"]
+        MOSQ["Eclipse Mosquitto (1883/8883)"]
+        BRIDGE["mqtt_kafka_bridge.py"]
+        KAFKA["Apache Kafka (9092/29092)"]
+        CONS["main_consumer.py"]
+    end
+
+    subgraph Core["Backend & AI Engine"]
+        API["FastAPI Backend (8000) + APScheduler"]
+        AI["AI Engine (NLP, SBERT, Verifier, GB Risk, Calibrated Forecaster)"]
+        REDIS["Redis Pub/Sub (6379)"]
+    end
+
+    subgraph Storage["Unified Database (5432)"]
+        PG["PostgreSQL 16 + PostGIS + TimescaleDB + pgvector"]
+    end
+
+    subgraph UI["Frontend (3000)"]
+        NEXT["Next.js 14 Dashboard + Leaflet + Recharts + WebSockets"]
+    end
+
+    OWM --> API
+    OMF --> API
+    NASA --> AI
+    ARD -->|"arduino_serial_bridge.py -> POST /stations/data"| API
+    MQTT_DEV --> MOSQ --> BRIDGE --> KAFKA --> CONS
+    CIT -->|"POST /reports"| API --> KAFKA
+    CONS --> AI
+    CONS --> PG
+    CONS --> REDIS
+    API --> AI
+    API --> PG
+    API --> REDIS
+    REDIS -->|"WS /ws/events & /ws/alerts"| NEXT
+    API -->|"REST JSON"| NEXT
+```
+
+3.3 End-to-End Citizen Report & Alert Sequence Diagram
+```mermaid
+sequenceDiagram
+    participant U as Citizen Browser
+    participant FE as Next.js (/report)
+    participant BE as FastAPI (POST /reports)
+    participant K as Kafka (weather.citizen)
+    participant C as main_consumer.py
+    participant AI as AI Engine (Classifier+SBERT+Verifier)
+    participant DB as PostgreSQL+PostGIS+pgvector
+    participant R as Redis Pub/Sub
+    participant WS as WebSocket Clients (/events, /alerts)
+
+    U->>FE: Submit report text, coords, photo
+    FE->>BE: POST /api/v1/reports (multipart)
+    BE->>BE: Strip EXIF/GPS via Pillow, validate coords
+    BE->>K: Publish JSON to weather.citizen
+    BE-->>FE: 202/201 Accepted
+    K->>C: Consume message
+    C->>AI: WeatherClassifier.predict(description)
+    C->>AI: embed(description) [all-MiniLM-L6-v2]
+    C->>DB: Query pgvector HNSW + 50km/24h gate
+    C->>AI: compute_credibility(text, source, loc, phys + climatology)
+    C->>DB: Insert weather_reports + create/update weather_events & alerts
+    C->>R: Publish weather.event / weather.alert
+    R->>BE: Redis subscriber receives message
+    BE->>WS: Broadcast JSON over WebSocket
+```
+
+3.4 Docker Service Architecture & Ports (`docker-compose.yml`)
+10 services defined (9 active by default + 1 optional `simulation` profile), all connected via bridge network `nwip_net`:
+- `nwip_postgres` (`timescale/timescaledb-ha:pg16`): Port `5432` -> Persistent volume `postgres_data`.
+- `nwip_zookeeper` (`confluentinc/cp-zookeeper:7.6.0`): Internal `2181`.
+- `nwip_kafka` (`confluentinc/cp-kafka:7.6.0`): Port `9092` (host), `29092` (internal Docker).
+- `nwip_kafka_ui` (`provectuslabs/kafka-ui:latest`): Port `8080`.
+- `nwip_mosquitto` (`eclipse-mosquitto:2.0`): Ports `1883` (plain), `8883` (TLS), `9001` (WS).
+- `nwip_redis` (`redis:7-alpine`): Port `6379`.
+- `nwip_backend` (`./backend/Dockerfile`): Port `8000` (depends on `postgres`, `kafka` healthy).
+- `nwip_frontend` (`./frontend/Dockerfile`): Port `3000` (depends on `backend`).
+- `nwip_consumer` (`./data-pipeline/Dockerfile`): Runs `consumers/main_consumer.py`.
+- `nwip_mqtt_bridge` (`./data-pipeline/Dockerfile`): Runs `consumers/mqtt_kafka_bridge.py` (TLS 8883).
+- `nwip_station_sim` (`profiles: ["simulation"]`): Optional MQTT simulated publisher.
+
+================================================================================
+4. DATA SOURCES AND DATASETS
+================================================================================
+
+4.1 OpenWeatherMap Current Weather API (Real-Time)
+- Official Provider: OpenWeatherMap (`https://openweathermap.org/api`, Current Weather 2.5 endpoint `https://api.openweathermap.org/data/2.5/weather`).
+- Classification: Real-time external meteorological API.
+- Implemented Coverage vs. Provider Coverage: OpenWeatherMap supports global coordinates; NWIP implements all **749 Indian districts** defined in `backend/app/data/india_districts.json` across all **28 States and 8 Union Territories (36 total units)**. (Verified: `live-risk-overview` returned `api_count: 749` distinct districts; `weather_api_readings` has `2,073` historical/polled rows).
+- Parameters & Units: `temperature` (°C, `units=metric`), `feels_like` (°C), `humidity` (%), `pressure` (hPa), `wind_speed` (converted from m/s to km/h via `wind_speed * 3.6`), `wind_direction` (degrees), `rain_1h` (mm), `weather_condition`, `weather_description`.
+- Polling & Quota Protection (`backend/app/services/live_weather_poller.py:52-53`): APScheduler runs every 1 minute, enforcing a **60-minute freshness cache per district**, a hard cap of **45 calls/minute** (below OWM's 60/min free-tier limit), and **25,000 calls/24h** (~750k/month, safely below OWM's 1,000,000/month free-tier limit).
+
+4.2 Open-Meteo Historical Archive & Hourly Forecast APIs (Historical + Forecast)
+- Official Provider: Open-Meteo (`https://open-meteo.com/`, Archive `https://archive-api.open-meteo.com/v1/archive`, Forecast `https://api.open-meteo.com/v1/forecast`).
+- Classification: (a) Historical gridded reanalysis dataset (ERA5/reanalysis) and (b) Real-time 4-day hourly NWP forecast API.
+- Implemented Historical Dataset (`experiments/data/open_meteo_dataset.csv`):
+  - Exact Size: **54,795 daily records** across **15 Indian cities** (Mumbai, Delhi, Bangalore, Hyderabad, Chennai, Kolkata, Ahmedabad, Pune, Jaipur, Ludhiana, Lucknow, Bhopal, Patna, Bhubaneswar, Shimla) from **2015-01-01 to 2024-12-31** (3,653 days × 15 cities).
+  - Quality (`results/nasa_dataset_summary.json:219-247`): 0 duplicates, 0 missing values, 0 range violations.
+  - Parameters: `temp_mean_c`, `temp_max_c`, `temp_min_c` (°C), `humidity_pct` (%), `precipitation_mm` (mm/day), `wind_speed_kmh` (km/h), `surface_pressure_hpa` (hPa).
+- Implemented Live Forecast Integration (`backend/app/services/forecast_service.py`):
+  - Fetches 4-day (96h, sliced to 73 points for 0..72h) hourly forecast for any `(lat, lon)` on India (`temperature_2m`, `relative_humidity_2m`, `precipitation`, `wind_speed_10m` with `&wind_speed_unit=kmh`, `surface_pressure`), cached in memory for **30 minutes (1800s TTL)** keyed by `(round(lat, 2), round(lon, 2))`.
+
+4.3 NASA POWER Daily Meteorological Dataset (Historical Reanalysis)
+- Official Provider: NASA Prediction Of Worldwide Energy Resources (`https://power.larc.nasa.gov/`, API `https://power.larc.nasa.gov/api/temporal/daily/point`).
+- Classification: Historical satellite/assimilation gridded reanalysis dataset.
+- Implemented Coverage (`experiments/data/nasa_power_dataset.csv`): **54,795 daily records** across the same **15 Indian cities** from **2015-01-01 to 2024-12-31**. 0 duplicates, 0 missing values, 0 range violations.
+- Parameter Mapping & Unit Standardization (`experiments/fetch_nasa_power.py`):
+  - `T2M`, `T2M_MAX`, `T2M_MIN` -> `temp_mean_c`, `temp_max_c`, `temp_min_c` (°C)
+  - `RH2M` -> `humidity_pct` (%)
+  - `PRECTOTCORR` -> `precipitation_mm` (mm/day)
+  - `WS10M` (m/s) -> `wind_speed_kmh` (`* 3.6` km/h)
+  - `PS` (kPa) -> `surface_pressure_hpa` (`* 10.0` hPa)
+- Pre-aggregated outputs: `ai-engine/data/nasa_power_climatology.json`, `ai-engine/data/climatology.json`, and `ai-engine/data/historical_comparison.json`.
+
+4.4 Physical Arduino Hardware Station (Real-Time IoT)
+- Source: Physical Arduino board connected via USB Serial (`COM5` @ `9600` baud) bridged by `scripts/arduino_serial_bridge.py`.
+- Station ID: `ARDUINO_01` (`is_simulated = false`, location Ludhiana, Punjab `30.9009, 75.8573`).
+- Parameters: Live physical `temperature` (°C) and `humidity` (%) (with optional `pressure`/`rain_mm` if attached).
+
+4.5 Simulated IoT Stations (Demonstration/Test Only)
+- 5 stations in PostgreSQL (`DL001`, `MH001`, `PB001`, `RJ001`, `TN001`) strictly flagged `is_simulated = true` and badged `[S]` in the UI.
+- Total `sensor_readings` rows in live DB: `623` (combined across `ARDUINO_01` and the 5 simulated nodes).
+
+4.6 Citizen Weather Reports (User-Generated) & Benchmark NLP Datasets
+- Citizen Reports: Submitted via `/report` -> `POST /api/v1/reports` (`4` rows currently in `weather_reports`).
+- NLP Benchmark Dataset (`experiments/data/disaster_messages.csv` + `disaster_categories.csv`): Derived from `prateeksawhney97/Disaster-Response-Pipeline` (`7,010` deduplicated messages across `direct` 1,993, `social` 1,397, `news` 3,620).
+
+================================================================================
+5. HARDWARE AND IOT INTEGRATION
+================================================================================
+
+5.1 Hardware & Firmware Overview
+- Microcontroller & Sensor: Arduino-compatible board reading ambient temperature (°C) and relative humidity (%) (e.g., DHT11/DHT22/serial weather sketch) outputting formatted text lines (`Temperature: 21.70 °C`, `Humidity: 72.30 %`) or JSON lines over USB Serial at `9600` baud.
+- Note on Repository Firmware: No `.ino` Arduino sketch file is committed inside the repository itself; the firmware runs on the physical Arduino board while the host integration is implemented in `scripts/arduino_serial_bridge.py` (170 lines).
+
+5.2 Serial Bridge & Ingestion Workflow (`scripts/arduino_serial_bridge.py`)
+1. Port Auto-Detection (`find_arduino_port`, lines 41–47): Scans `serial.tools.list_ports.comports()` for `usb serial`, `ftdi`, `arduino`, `ch340`, `cp210`, or `acm` (or accepts `--port COM5`).
+2. Registration (`register_station`, lines 50–63): Calls `POST /api/v1/stations/register` with `id="ARDUINO_01"`, `is_simulated=False`, `latitude=30.9009`, `longitude=75.8573`.
+3. Parsing & Throttled Streaming (lines 112–160): Parses incoming text via regex (`TEMP_RE`, `HUM_RE`, `PRES_RE`, `RAIN_RE`) or JSON, buffers until both `temperature` and `humidity` are present, and posts every `--interval 5.0` seconds to `POST /api/v1/stations/data`.
+4. Database & Dashboard Flow: `stations.py` inserts into TimescaleDB hypertable `sensor_readings`, updates `stations.last_seen`, and `/station` + `/predictions` display `ARDUINO_01` separately from `[S]` simulated nodes.
+
+5.3 Measured vs. Estimated/Fallback Parameters for Arduino
+- Physically Measured by Sensor: `temperature` (°C), `humidity` (%).
+- Defaulted/Estimated when absent from hardware sensor during ML inference (`ai.py:349-352`): `pressure` defaults to `1013.0 hPa`, `wind_speed` defaults to `10.0 km/h`, `rain_mm` defaults to `0.0 mm`.
+- External Forecast for Arduino Location: `/predictions` queries Open-Meteo 72h hourly forecast using `ARDUINO_01`'s coordinates (`30.9009, 75.8573`).
+
+5.4 MQTT & TLS IoT Pipeline
+- Broker: Eclipse Mosquitto `2.0` (`infrastructure/docker/mosquitto.conf`) listening on `1883`, `8883` (TLS with `ca.crt`, `server.crt`, `server.key`), and `9001`.
+- Bridge (`data-pipeline/consumers/mqtt_kafka_bridge.py`): Subscribes to `weather/station/+`, validates physical bounds (`temperature [-30, 60]`, `humidity [0, 100]`, `pressure [800, 1100]`, `wind_speed [0, 350]`, `rain_mm [0, 500]`), and forwards valid JSON payloads to Kafka topic `weather.sensor`.
+
+================================================================================
+6. COMPLETE AI AND MACHINE LEARNING DOCUMENTATION
+================================================================================
+
+NWIP implements five distinct AI/ML & analytical modules. Below, machine learning models are explicitly distinguished from rule-based thresholds and statistical heuristics.
+
+6.1 Module 1 — Weather Event Text Classifier (`ai-engine/classification/classifier.py`)
+- Problem Type: 7-class supervised text classification (`Rainfall`, `Thunderstorm`, `Flood`, `Heatwave`, `Fog`, `DustStorm`, `StrongWind`).
+- Production Model (`classifier_v1.joblib` / `classifier_v2_real.joblib`): `TfidfVectorizer(ngram_range=(1, 2), max_features=10000, min_df=2, sublinear_tf=True)` + `LogisticRegression(max_iter=1000, class_weight="balanced", solver="lbfgs")`.
+- Inference Threshold: `MIN_CONFIDENCE = 0.55`; predictions below `0.55` set `requires_human_review = True`.
+- Offline Benchmark (`results/classifier_eval.json`, 7,010 deduplicated messages, 6 disaster classes, 5 seeds):
+  - `char_ngram_linear_svc` (best): Accuracy `0.8061 ± 0.0074`, Macro-F1 `0.7498 ± 0.0147` (Genre shift `direct+social -> news`: Accuracy `0.6251`, Macro-F1 `0.5034`).
+  - `tfidf_linear_svc`: Accuracy `0.7852 ± 0.0049`, Macro-F1 `0.7321 ± 0.0149`.
+  - `tfidf_logistic_regression`: Accuracy `0.7700 ± 0.0084`, Macro-F1 `0.7276 ± 0.0112`.
+  - `tfidf_naive_bayes`: Accuracy `0.6769 ± 0.0020`, Macro-F1 `0.4594 ± 0.0062`.
+  - `keyword_rules` (baseline): Accuracy `0.6719 ± 0.0084`, Macro-F1 `0.6401 ± 0.0099`.
+
+6.2 Module 2 — Semantic Duplicate Detector (`ai-engine/deduplication/deduplicator.py`)
+- Type: Pre-trained Neural Transformer Embeddings + Deterministic Spatio-Temporal Gates.
+- Model: `SentenceTransformer("all-MiniLM-L6-v2")` producing L2-normalized 384-dimensional embeddings.
+- Mathematical Gates:
+  - Cosine similarity `cos(a, b) = dot(a, b) >= 0.85` (or pgvector HNSW `<=>` cosine distance in `main_consumer.py`).
+  - Haversine distance `d <= 50.0 km`: `d = 2 * 6371 * arcsin(sqrt(sin^2(Δφ/2) + cos(φ1)*cos(φ2)*sin^2(Δλ/2)))`.
+  - Time delta `|t1 - t2| <= 24.0 hours`.
+- Evaluation (`results/dedup_eval.json`, 1,140 pairs: 440 val, 700 unseen-paraphrase test):
+  - `sbert_with_gates` (validation-tuned `t=0.05`): Precision `1.0000`, Recall `1.0000`, F1 `1.0000`, ROC-AUC `1.0000`.
+  - `tfidf_word_cosine` (`t=0.06`): F1 `0.7455`, ROC-AUC `0.8440`.
+
+6.3 Module 3 — Multi-Source Credibility Verifier (`ai-engine/verification/verifier.py`)
+- Type: Weighted Multi-Criteria Scoring Heuristic + Statistical Climatology Envelope (+ optional `fit_verifier_weights` Logistic Regression calibrator).
+- Formula (`WEIGHTS`):
+  `C = 0.30 * S_text + 0.20 * S_source + 0.25 * S_location + 0.25 * S_physical`
+  - Outcomes: `C >= 0.65 -> accepted`, `0.35 <= C < 0.65 -> pending_review`, `C < 0.35 -> flagged`.
+- Sub-scores:
+  - `S_text`: Regex check against `IMPLAUSIBLE_PATTERNS` (e.g., `>65°C`, `<-50°C`, `wind >1000 km/h`), word-count penalty, repeated-character spam penalty.
+  - `S_source`: Reporter historical reliability `[0, 1]`.
+  - `S_location`: India bounding-box + declared state/coordinate consistency.
+  - `S_physical`: India physical bounds (`[-20, 55] °C`), live OpenWeatherMap/IoT deltas, and conservative union envelope across Open-Meteo + NASA POWER DOY climatology (`mean ± 3*std` and `[min-4, max+4]`).
+- Multi-Source Ablation (`results/nasa_ablation_eval.json`, 5 seeds, synthetic perturbations `[4, 40] °C`):
+  - Open-Meteo Only: Accuracy `0.9688`, Macro-F1 `0.9688`, ROC-AUC `0.9836`, FPR `0.0334`.
+  - NASA POWER Only: Accuracy `0.9497`, Macro-F1 `0.9497`, ROC-AUC `0.9755`, FPR `0.0606`.
+  - Multi-Source (OM + NASA): Accuracy `0.9678`, Macro-F1 `0.9678`, ROC-AUC `0.9774`, FPR `0.0226` (**32.3% relative FPR reduction**).
+
+6.4 Module 4 — Current Weather Risk Classifier (`ai-engine/risk_prediction/predictor.py`, `train.py`)
+- Model Name & Version: `WeatherRiskPredictor` / `risk-gb-v1` (`ai-engine/trained_models/risk_predictor_v1.joblib`).
+- Algorithm: `GradientBoostingClassifier(n_estimators=100, max_depth=3)`.
+- Training Dataset & Chronological Split (`results/risk_predictor_eval.json`):
+  - Train: `2015-01-01` to `2020-12-31` (`65,760` daily records from NASA POWER + Open-Meteo).
+  - Test: `2023-01-01` to `2024-12-31` (`21,930` held-out daily records).
+- 8 Input Features (`RISK_FEATURES`):
+  1. `temperature_c` (°C)
+  2. `humidity_pct` (%)
+  3. `precipitation_mm` (mm)
+  4. `wind_speed_kmh` (km/h)
+  5. `surface_pressure_hpa` (hPa)
+  6. `temp_deviation_c = |temperature_c - climatology_mean_c|` (fallback `25.5 °C` if no city match)
+  7. `heat_humidity_index = temperature_c + 0.1 * humidity_pct`
+  8. `precip_wind_interaction = precipitation_mm * wind_speed_kmh`
+- Measured Test Performance (`n = 21,930`):
+  - Overall Accuracy: `0.9595` (95.95%), Macro-F1: `0.9152`.
+  - `low` (`n=17,270`): Precision `0.9804`, Recall `0.9826`, F1 `0.9815`.
+  - `moderate` (`n=3,519`): Precision `0.8770`, Recall `0.8693`, F1 `0.8731`.
+  - `high` (`n=1,141`): Precision `0.8941`, Recall `0.8878`, F1 `0.8909`.
+
+6.5 Module 5 — Calibrated Multi-Horizon Future Hazard Forecaster (`ai-engine/risk_prediction/forecaster.py`, `train_forecaster.py`)
+- Model Name & Version: `HazardForecaster` / `hazard-cal-v1` (`ai-engine/trained_models/hazard_forecaster_v1.joblib`).
+- Algorithm: 12 separate `GradientBoostingClassifier(n_estimators=80, max_depth=3, learning_rate=0.08, random_state=42)` models wrapped with `CalibratedClassifierCV(estimator=base, cv="prefit", method="sigmoid")`.
+- Zero-Leakage Chronological Protocol:
+  - Train: `2015-01-01` to `2020-12-31` (city-DOY climatology computed strictly on this split).
+  - Calibration: `2021-01-01` to `2022-12-31` (Platt/sigmoid probability calibration).
+  - Test: `2023-01-01` to `2024-12-31` (strictly unseen future outcomes).
+- 8 Lagged Input Features at day `t` predicting outcome at day `t + h` (`h in {1, 2, 3}` days):
+  `temp_mean_c`, `humidity_pct`, `precipitation_mm`, `wind_speed_kmh`, `doy_sin`, `doy_cos`, `temp_anomaly_c` (`0.0` when local DOY baseline unavailable), `heat_humidity_index`. (Raw `surface_pressure_hpa` was audited and removed because OWM sea-level pressure vs. Open-Meteo station pressure caused an elevation proxy bias at high-altitude cities like Kargil/Shimla).
+- Target Definitions at `t + h`:
+  - `heavy_rainfall`: `precipitation_mm >= 25.0`
+  - `extreme_heat`: `temp_max_c >= 40.0 OR temp_mean_c >= 35.0`
+  - `extreme_cold`: `temp_min_c <= 8.0 OR temp_mean_c <= 12.0`
+  - `strong_winds`: `wind_speed_kmh >= 22.0`
+- Measured Held-Out Test Metrics (`results/hazard_forecaster_eval.json`):
+  - `heavy_rainfall`: `+24h` (pos `0.035`, Brier `0.0283`, ECE `0.0120`, AUC `0.9200`, PR-AUC `0.3387`), `+48h` (Brier `0.0313`, ECE `0.0078`, AUC `0.8766`), `+72h` (Brier `0.0311`, ECE `0.0019`, AUC `0.8534`).
+  - `extreme_heat`: `+24h` (pos `0.045`, Brier `0.0140`, ECE `0.0034`, AUC `0.9923`, PR-AUC `0.8599`, F1 `0.7811`), `+48h` (Brier `0.0189`, ECE `0.0068`, AUC `0.9858`), `+72h` (Brier `0.0216`, ECE `0.0071`, AUC `0.9814`).
+  - `extreme_cold`: `+24h` (pos `0.028`, Brier `0.0065`, ECE `0.0026`, AUC `0.9942`, PR-AUC `0.9095`, F1 `0.8231`), `+48h` (Brier `0.0096`, ECE `0.0028`, AUC `0.9941`, F1 `0.7213`), `+72h` (Brier `0.0106`, ECE `0.0030`, AUC `0.9926`, F1 `0.7207`).
+  - `strong_winds`: `+24h` (pos `0.016`, Brier `0.0083`, ECE `0.0024`, AUC `0.9744`, PR-AUC `0.6659`, F1 `0.5532`), `+48h` (Brier `0.0124`, ECE `0.0040`, AUC `0.9297`), `+72h` (Brier `0.0128`, ECE `0.0034`, AUC `0.9148`).
+- Note on Explainable AI: SHAP is **not** implemented; instead, NWIP exposes global `feature_importances_` from `GradientBoostingClassifier` and deterministic rule-based explanations (`explain_current_risk`).
+
+6.6 Module 6 — Deterministic Platform Advisory Engine (`backend/app/services/advisory_engine.py`)
+- Purely **rule-based** (NOT ML): Evaluates real, non-simulated `WeatherApiReading` and `Station` (`is_simulated=False`) rows from the last 3 hours against `ADVISORY_THRESHOLDS` (Heatwave `38/40/45 °C`, Rain `1/15/35 mm/h`, Wind `30/45/65 km/h`, Cold `<= 4 / <= 0 °C`, Fog `>= 80% RH` + condition). Generates `WeatherEvent` and `Alert` rows with 6h expiry and `issued_by = "NWIP Automated Advisory Engine"`.
+
+================================================================================
+7. HISTORICAL WEATHER INTELLIGENCE AND CLIMATOLOGY
+================================================================================
+
+7.1 Historical Data Sources & Coverage
+- Open-Meteo Archive (`experiments/data/open_meteo_dataset.csv`): 54,795 daily records (2015-01-01 to 2024-12-31, 15 Indian cities).
+- NASA POWER Daily (`experiments/data/nasa_power_dataset.csv`): 54,795 daily records (2015-01-01 to 2024-12-31, same 15 Indian cities).
+- Pre-aggregated lookup JSONs (`ai-engine/data/climatology.json`, `ai-engine/data/nasa_power_climatology.json`, `ai-engine/data/historical_comparison.json`) loaded by `ai-engine/verification/climatology.py`.
+
+7.2 Day-of-Year (DOY) Climatology & Anomaly Formulas
+- For city `c` and day-of-year `doy in [1..366]`, historical mean `μ_{c,doy}` and standard deviation `σ_{c,doy}` are computed across the multi-year window.
+- Temperature deviation: `ΔT = T_obs - μ_{c,doy}`.
+- Z-score anomaly: `Z = (T_obs - μ_{c,doy}) / max(σ_{c,doy}, 0.5)`.
+- Multi-Source Union Envelope (`verifier.py`):
+  `[lower, upper] = [min(OM_min, NASA_min) - 4.0, max(OM_max, NASA_max) + 4.0]` (and `± 3*σ`), preventing false rejection when one reanalysis product has local microclimate bias.
+
+7.3 Cross-Source Agreement (`results/nasa_dataset_summary.json`, 54,795 paired days)
+- Mean Temperature (`temp_mean_c`): Pearson `r = 0.9636`, MAE = `1.2368 °C`, RMSE = `1.5999 °C`, Bias (NASA - OM) = `+0.2661 °C`.
+- Max Temperature (`temp_max_c`): `r = 0.9231`, MAE = `2.0143 °C`, RMSE = `2.5386 °C`, Bias = `+1.3359 °C`.
+- Min Temperature (`temp_min_c`): `r = 0.9642`, MAE = `1.3489 °C`, RMSE = `1.7723 °C`, Bias = `-0.5678 °C`.
+- Relative Humidity (`humidity_pct`): `r = 0.8428`, MAE = `9.6090 %`, RMSE = `13.0906 %`, Bias = `-5.8149 %`.
+- Precipitation (`precipitation_mm`): `r = 0.6812`, MAE = `2.7764 mm/day`, RMSE = `7.9370 mm/day`, Bias = `+0.0740 mm/day`.
+
+7.4 Leakage Investigation & Baseline Fallback
+- Offline Experiments (`train_forecaster.py`, `eval_nasa_cross_dataset.py`, `eval_nasa_ablation`): Strictly zero-leakage; climatology statistics are computed ONLY on `2015–2020`, thresholds/calibration on `2021–2022`, and evaluation on `2023–2024`.
+- Runtime Lookup (`ai-engine/data/climatology.json` & `nasa_power_climatology.json`): Pre-aggregated across the full 2015–2024 historical archive (prior to 2026 live inference, so zero leakage into 2026 live predictions).
+- Fallback Mechanism (`backend/app/services/forecast_service.py:44-80`): If a district is not one of the 15 benchmark cities in `climatology.json`, `get_location_climatology()` explicitly returns `is_verified_local = False`, `mean_c = None`, and `baseline_source = "Unavailable (outside 15-city 2015–2024 archive)"` instead of presenting `25.5 °C` as a local historical mean. Meanwhile, `risk-gb-v1` preserves training-inference consistency (`|T - 25.5|`, matching `train.py:55`), and `hazard-cal-v1` sets `temp_anomaly_c = 0.0` when no local DOY baseline exists.
+
+================================================================================
+8. CURRENT RISK PREDICTION
+================================================================================
+
+8.1 Input Parameters & Feature Engineering (`ai-engine/risk_prediction/predictor.py:17-57`)
+Inputs: `temperature_c`, `humidity_pct`, `precipitation_mm`, `wind_speed_kmh`, `surface_pressure_hpa`, optional `climatology_mean_c`.
+Derived features:
+- `temp_deviation_c = |temperature_c - ref_t|` (`ref_t = climatology_mean_c` or `25.5`)
+- `heat_humidity_index = temperature_c + 0.1 * humidity_pct`
+- `precip_wind_interaction = max(0, precipitation_mm) * max(0, wind_speed_kmh)`
+
+8.2 Meaning of Confidence vs. Accuracy vs. Disaster Probability
+- Example output: `"High Risk · 99%"` on Sindhudurg, Maharashtra (`37.99 °C`, `29% RH`, `1012 hPa`).
+- **Model Confidence (`99%`)**: `max(predict_proba(X))` — how strongly the `GradientBoostingClassifier` (`risk-gb-v1`) assigns the *current* weather snapshot to the `"high"` risk class relative to `"moderate"` (`1%`) and `"low"` (`0%`). It is NOT the probability that a future disaster will strike.
+- **Model Accuracy (`95.95%`)**: Historical classification accuracy measured on 21,930 held-out 2023–2024 daily records.
+- **Live Endpoints**:
+  - `POST /api/v1/ai/predict-risk`: Single-point What-If / station prediction.
+  - `GET /api/v1/ai/live-risk-overview`: Batch inference across all `749` OpenWeatherMap API districts + `1` Arduino Hardware station + `5` Simulated IoT nodes (`755` total evaluated). Verified live distribution: `35` High, `94` Moderate, `626` Low.
+- **Refresh Interval**: `/predictions` auto-refreshes every `60s` via `AutoRefreshBadge`; `/station` refreshes every `30s`.
+
+================================================================================
+9. FUTURE WEATHER AND HAZARD FORECASTING
+================================================================================
+
+9.1 Architecture (`backend/app/services/forecast_service.py` + `GET /api/v1/ai/forecast-risk`)
+NWIP strictly separates three distinct quantities in both the API response and the `/predictions` UI:
+1. **Current-Condition Classification Confidence** (`current_classification`): `risk-gb-v1` evaluated on the live OWM/Arduino reading.
+2. **External NWP Forecast + Projected Risk Score** (`horizons[].projected_risk` & `hourly_series`): Open-Meteo 4-day hourly forecast (`temperature_2m`, `relative_humidity_2m`, rolling 24h `precipitation`, `wind_speed_10m` in `km/h`, `surface_pressure`) fed into `risk-gb-v1` for `+6h`, `+12h`, `+24h`, `+48h`, `+72h`. Risk score formula: `100 * P(high) + 50 * P(moderate)`.
+3. **Calibrated Future Hazard Probabilities** (`horizons[].calibrated_hazards`): `hazard-cal-v1` (`CalibratedClassifierCV` sigmoid-calibrated `GradientBoostingClassifier` models trained on `2015–2020`, calibrated on `2021–2022`, tested on `2023–2024`) predicting `+24h`, `+48h`, and `+72h` probabilities for `heavy_rainfall`, `extreme_heat`, `extreme_cold`, and `strong_winds`.
+- Verified Live Example (Mumbai `19.076, 72.8777` at `33.5 °C`, `72% RH`):
+  - `+24h` Projected Risk: `moderate`
+  - `+24h` Calibrated Hazard Probabilities: `heavy_rainfall: 0.0069` (0.7%), `extreme_heat: 0.2426` (24.3%), `extreme_cold: 0.0004`, `strong_winds: 0.0218` (2.2%).
+
+9.2 Escalation Detection & Forecast Limitations
+- `build_forecast_risk_analysis()` scans all 73 hourly points (`0..72h`) to detect the first hour where `projected_risk_level` escalates above `current_classification.risk_level`, emitting `expected_time` (UTC/IST) and `explanation`.
+- Hazard alerts are also emitted when rolling 24h rainfall `>= 25.0 mm`, peak temp `>= 40.0 °C`, min temp `<= 8.0 °C`, wind `>= 30.0 km/h`, or any calibrated hazard probability `>= 0.35`.
+- **Limitations**: `+6h` and `+12h` horizons map to the `+24h` calibrated daily hazard model because historical training data is daily-resolution (`open_meteo_dataset.csv`). Heavy rainfall at `+72h` has low `F1_at_0_5` (`0.0000` at 0.5 threshold despite `0.8546` ROC-AUC) due to class imbalance (`3.6%` positive rate), which is why calibrated probabilities (`0..1`) are displayed rather than hard binary 0.5 cutoffs.
+
+================================================================================
+10. BACKEND AND API DOCUMENTATION
+================================================================================
+
+Base URL: `http://localhost:8000` | API Prefix: `/api/v1` (`backend/app/api/v1/router.py`).
+All REST endpoints (38 total routes across 9 router modules + WebSockets):
+
+10.1 Health (`/api/v1/health`)
+- `GET /api/v1/health`: System health check (DB + Redis/Kafka status).
+
+10.2 Authentication (`/api/v1/auth` — `auth.py`)
+- `POST /api/v1/auth/register`: Register user (`bcrypt` hashed password, role `citizen` default).
+- `POST /api/v1/auth/login`: Authenticate, issue HS256 JWT in `httpOnly` cookie + CSRF token cookie.
+- `GET /api/v1/auth/me`: Return authenticated user profile.
+- `GET /api/v1/auth/csrf`: Issue/refresh CSRF token.
+- `POST /api/v1/auth/logout`: Clear auth cookies.
+
+10.3 Weather, Events & Alerts (`/api/v1/weather` — `weather.py`)
+- `GET /api/v1/weather/current`: Latest weather snapshot across API readings.
+- `GET /api/v1/weather/events`: Paginated, filterable event list (`search`, `state`, `district`, `category`, `severity`, `verification_status`, `date_from`, `date_to`, `include_demo`) + summary counts (`total`, `verified`, `pending`, `rejected`) + `source_breakdown` (`citizen`, `iot`, `api`, `social`).
+- `GET /api/v1/weather/events/{event_id}`: Full event detail with `issued_by`, `data_source`, `risk_level`, `linked_alerts`, `api_readings`, `citizen_reports`, `iot_readings`.
+- `GET /api/v1/weather/alerts`: Active/expired/all alerts + severity counts (`Critical`, `Warning`, `Watch`) + `source_type` (`platform_advisory`, `official_imd`, `demo`).
+- `GET /api/v1/weather/api-readings`: Latest live OpenWeatherMap API readings per district/city (`limit` up to 800, `catalog_total`).
+- `POST /api/v1/weather/refresh-live`: Trigger immediate quota-guarded OWM poll (optional `state` filter).
+- `GET /api/v1/weather/historical-comparison`: NASA POWER vs. Open-Meteo 2015–2024 monthly/annual series for 15 benchmark cities.
+
+10.4 Citizen Reports (`/api/v1/reports` — `reports.py`)
+- `POST /api/v1/reports`: Public multipart form submission (strips EXIF/GPS via Pillow, publishes to Kafka `weather.citizen`).
+- `GET /api/v1/reports`: List reports.
+- `GET /api/v1/reports/{report_id}`: Single report detail.
+
+10.5 Stations (`/api/v1/stations` — `stations.py`)
+- `POST /api/v1/stations/register`: Register hardware (`is_simulated=false`) or simulated station.
+- `POST /api/v1/stations/data`: Ingest sensor reading into TimescaleDB `sensor_readings`.
+- `GET /api/v1/stations`: List all stations with latest reading and `is_simulated` flag.
+- `GET /api/v1/stations/{station_id}`: Station detail + `24h`/`7d` time-series readings.
+
+10.6 AI & Forecasting (`/api/v1/ai` — `ai.py`)
+- `POST /api/v1/ai/classify` (`30/min` SlowAPI): Classify text into 7 weather hazard categories.
+- `POST /api/v1/ai/verify` (`30/min` SlowAPI): Compute 4-component credibility score (`use_nasa_power=true`).
+- `POST /api/v1/ai/predict-risk` (`30/min` SlowAPI): Predict current risk (`low`/`moderate`/`high`) via `risk-gb-v1`.
+- `GET /api/v1/ai/live-risk-overview`: Batch risk inference across all live OWM districts & IoT stations + feature importances + eval JSONs.
+- `GET /api/v1/ai/forecast-risk`: Open-Meteo 72h hourly forecast + projected risk + calibrated 24h–72h hazard probabilities + escalation alerts.
+- `POST /api/v1/ai/detect-duplicates` (`30/min` SlowAPI): SBERT cosine + Haversine + time-delta duplicate check.
+
+10.7 Analytics, Admin & WebSockets
+- `GET /api/v1/analytics/summary`, `/events`, `/rainfall`, `/flood-risk` (`analytics.py`).
+- `GET /api/v1/admin/reports/pending`, `PATCH /api/v1/admin/reports/{id}/review`, `PATCH /api/v1/admin/events/{id}/review`, `GET /api/v1/admin/stations/health`, `GET /api/v1/admin/audit-logs` (`admin_reports.py`, RBAC `[moderator+]` / `[admin]`).
+- `WS /api/v1/ws/events` & `WS /api/v1/ws/alerts` (`ws.py`): Live WebSocket streams backed by Redis Pub/Sub.
+
+10.8 Background Schedulers (`backend/app/main.py:92-125`)
+APScheduler `BackgroundScheduler` runs:
+- `expire_stale_events` (every 15 min): Deactivates events/alerts past `ALERT_EXPIRY_HOURS` (6h).
+- `purge_consolidated_reports` (every 24h): Deletes processed raw reports older than `REPORT_RETENTION_DAYS` (30d).
+- `poll_openweathermap_all_india` (every 1 min + 5s after startup): Polls stale districts within 45/min & 25k/24h quota.
+- `evaluate_platform_advisories` (every 2 min + 12s after startup): Runs threshold checks on real observations.
+- `generate_simulated_station_readings` (every 2 min + 3s after startup): Updates `is_simulated=True` nodes only.
+
+================================================================================
+11. DATABASE DOCUMENTATION
+================================================================================
+
+11.1 Database Engine
+- PostgreSQL 16 + PostGIS (`SRID 4326` geometry) + TimescaleDB (hypertable partitioning on `sensor_readings.recorded_at`) + pgvector (`384`-dim embeddings).
+- Image: `timescale/timescaledb-ha:pg16` (`nwip_postgres`, port `5432`).
+- Migrations: Alembic (`backend/alembic/`).
+
+11.2 Tables, Key Columns, Indexes & Live Row Counts (Verified 2026-12-03)
+1. `users` (`4` rows): `id (UUID PK)`, `email`, `hashed_password`, `role`, `is_active`, `created_at`.
+2. `stations` (`6` rows — `1` hardware `ARDUINO_01`, `5` simulated): `id (varchar(50) PK)`, `name`, `city`, `district`, `state`, `latitude`, `longitude`, `geom (Point,4326)`, `status`, `last_seen`, `is_simulated (bool)`.
+3. `sensor_readings` (`623` rows, TimescaleDB hypertable): Composite PK `(id, recorded_at)`, `station_id (FK -> stations.id ON DELETE CASCADE)`, `temperature`, `humidity`, `pressure`, `rain`, `rain_mm`, `wind_speed`, `wind_direction`. Indexes: `ix_sensor_readings_station_time`, `sensor_readings_recorded_at_idx`.
+4. `weather_api_readings` (`2,073` rows): `id (UUID PK)`, `provider`, `city`, `state`, `latitude`, `longitude`, `temperature`, `feels_like`, `humidity`, `pressure`, `wind_speed`, `wind_direction`, `rain_1h`, `weather_condition`, `weather_description`, `icon_code`, `recorded_at`, `fetched_at`, `raw_response`. Index: `ix_api_readings_city_time (city, recorded_at)`.
+5. `weather_events` (`33` rows): `id (UUID PK)`, `title`, `description`, `category`, `city`, `district`, `state`, `latitude`, `longitude`, `geom (Point,4326)`, `severity (int)`, `verification_status`, `credibility_score`, `classification_confidence`, `report_count`, `source_count`, `event_start`, `event_end`, `risk_level`, `is_active`, `created_at`, `updated_at`. Indexes: `idx_weather_events_geom (GIST)`, `ix_weather_events_category`, `ix_weather_events_created_at`, `ix_weather_events_state`, `ix_weather_events_status`.
+6. `weather_reports` (`4` rows): `id (UUID PK)`, `event_id (FK -> weather_events.id)`, `user_id (FK -> users.id)`, `description`, `category`, `latitude`, `longitude`, `embedding (vector(384))`, `credibility_score`, `is_processed`, `created_at`.
+7. `alerts` (`55` rows): `id (UUID PK)`, `event_id (FK -> weather_events.id)`, `title`, `message`, `severity`, `state`, `district`, `is_active`, `expires_at`, `created_at`.
+8. `verification_results` (`0` rows), `duplicate_matches` (`0` rows), `locations` (`0` rows), `model_versions` (`0` rows), `audit_logs` (`0` rows).
+
+11.3 Database ER Diagram (Mermaid)
+```mermaid
+erDiagram
+    USERS ||--o{ WEATHER_REPORTS : submits
+    USERS ||--o{ AUDIT_LOGS : performs
+    STATIONS ||--o{ SENSOR_READINGS : records
+    WEATHER_EVENTS ||--o{ WEATHER_REPORTS : aggregates
+    WEATHER_EVENTS ||--o{ ALERTS : triggers
+    WEATHER_REPORTS ||--o{ VERIFICATION_RESULTS : evaluated_by
+    WEATHER_REPORTS ||--o{ DUPLICATE_MATCHES : matched_with
+
+    STATIONS {
+        varchar id PK
+        varchar name
+        varchar state
+        boolean is_simulated
+        geometry geom
+    }
+    SENSOR_READINGS {
+        uuid id PK
+        varchar station_id FK
+        timestamptz recorded_at PK
+        float temperature
+        float humidity
+    }
+    WEATHER_API_READINGS {
+        uuid id PK
+        varchar provider
+        varchar city
+        varchar state
+        float temperature
+        float humidity
+        timestamptz recorded_at
+    }
+    WEATHER_EVENTS {
+        uuid id PK
+        varchar title
+        varchar category
+        varchar state
+        int severity
+        varchar verification_status
+        float credibility_score
+        boolean is_active
+    }
+    ALERTS {
+        uuid id PK
+        uuid event_id FK
+        varchar title
+        varchar severity
+        boolean is_active
+        timestamptz expires_at
+    }
+```
+
+================================================================================
+12. DATA STREAMING AND PROCESSING
+================================================================================
+
+12.1 Apache Kafka (`nwip_kafka`, Confluent `7.6.0`)
+- Topics: `weather.citizen`, `weather.api`, `weather.sensor`, `weather.verified` (`scripts/create_topics.sh` / `.ps1`).
+- Consumer Group (`data-pipeline/consumers/main_consumer.py`): `nwip-main-consumer` subscribing to `["weather.citizen", "weather.api", "weather.sensor"]`.
+- Processing Steps per Message: JSON deserialization -> field validation -> unit/timestamp normalization -> `WeatherClassifier.predict()` -> `embed()` + pgvector HNSW duplicate check (`SIMILARITY_THRESHOLD = 0.85`, 50km, 24h) -> `compute_credibility()` -> PostgreSQL insert/upsert (`WeatherEvent` created/updated when credibility `>= 0.65`) -> publish to `weather.verified` + Redis Pub/Sub (`weather.event`, `weather.alert`).
+- Fault Isolation: Individual message exceptions are logged and skipped so one malformed payload never crashes the consumer loop.
+- Measured Kafka Load Test (`results/pipeline_eval.json`, 10s per rate):
+  - `10 msgs/s`: `100` sent, `0` errors (`0.0%` loss), p50 `3.42 ms`, p99 `20.94 ms`.
+  - `50 msgs/s`: `500` sent, `0.0%` loss, p50 `2.78 ms`, p99 `4.44 ms`.
+  - `100 msgs/s`: `1000` sent, `0.0%` loss, p50 `2.48 ms`, p99 `3.64 ms`.
+  - `200 msgs/s`: `2000` sent, `0.0%` loss, p50 `1.99 ms`, p99 `3.35 ms`.
+
+12.2 Eclipse Mosquitto MQTT (`nwip_mosquitto`, `2.0`) & Redis Pub/Sub (`nwip_redis`)
+- MQTT Topic `weather/station/+` -> `mqtt_kafka_bridge.py` (TLS 8883 with CA cert + username/password) -> range validation -> Kafka `weather.sensor`.
+- Redis Pub/Sub channels `weather.event` and `weather.alert` bridge `main_consumer.py` and `advisory_engine.py` to FastAPI WebSocket connections (`ws.py`).
+
+================================================================================
+13. FRONTEND AND DASHBOARD DOCUMENTATION
+================================================================================
+
+All frontend pages live under `frontend/app/` (Next.js 14 App Router), wrapped in `BulletinShell` (`frontend/components/bulletin/BulletinShell.tsx`) providing sticky header, IST timestamp, English/Hindi toggle (`nwip_lang`), Light/Dark toggle (`nwip_theme`), and 8 primary navigation tabs (`Overview`, `Events`, `Alerts`, `Map`, `Stations`, `ML Predictions`, `Submit Report`, `Moderation`).
+
+13.1 Overview (`/` — `frontend/app/page.tsx`)
+- Components: `MapToolbar`, `MapContent` (dynamic Leaflet, `ssr: false`), `AutoRefreshBadge` (`60s`), `StationList`.
+- Features: Survey-of-India 36-unit GeoJSON (`frontend/public/geo/india_states.geojson`), external State -> District dropdowns with auto-pan/zoom, selectable layers (`Temperature`, `Rainfall`, `Humidity`, `Wind`, `Alerts`), temperature heatmap + color-scale legend, zoom-dependent markers, `Refresh Live` button (`POST /api/v1/weather/refresh-live`), Active Events panel, Observation Stations table, and OpenWeatherMap Live Feed.
+
+13.2 Full-Screen Synoptic Map (`/map` — `frontend/app/map/page.tsx`)
+- Full-viewport Leaflet GIS map with Category + State + District filters, layer selector, heatmap toggle, and district coverage indicator.
+
+13.3 Weather Events (`/events`, `/events/[id]`, `/dashboard` — `frontend/app/events/page.tsx`, `[id]/page.tsx`)
+- Real-time WebSocket stream (`useWeatherEventStream`) + `AutoRefreshBadge` (`60s`).
+- KPI summary counts (`Total`, `Verified`, `Pending`, `Rejected`), search, state, district, category, severity, date range filters, demo toggle (`include_demo=false` by default), confidence score bar, source breakdown (`citizen`, `iot`, `api`, `social`), pagination (15/page), CSV export (`nwip_events_pageN.csv`), `View on Map` link, and `/events/[id]` detail page showing `issued_by`, `data_source`, `risk_level`, linked alerts, IoT readings, citizen reports, and OpenWeatherMap API evidence.
+
+13.4 Alerts & Advisories (`/alerts` — `frontend/app/alerts/page.tsx`)
+- Severity-tiered cards (`Critical`, `Warning`, `Watch`), Active/Expired/All tabs, severity filter, live WebSocket (`useAlertStream`), `AutoRefreshBadge` (`60s`), explicit `Platform Advisory` / `Official` / `Demo` badges, `issued_by`/`data_source`, safety recommendations, and expiry timestamps.
+
+13.5 Stations & Historical Analytics (`/station`, `/analytics` — `frontend/app/station/page.tsx`)
+- Segregates physical hardware (`1 Hardware`, `ARDUINO_01`) from `5 Simulated [S]` nodes; `AutoRefreshBadge` (`30s`).
+- `24h`/`7d` Tufte SVG small-multiple charts (`TufteSmallMultiples.tsx`), `RiskPredictionCard`, and `HistoricalComparisonPanel` (Recharts 2015–2024 NASA POWER vs. Open-Meteo monthly/annual comparison for 15 cities, explicitly badged as Historical Reference).
+
+13.6 ML Predictions & 72h Forecasting (`/predictions` — `frontend/app/predictions/page.tsx`)
+- `AutoRefreshBadge` (`60s`), 5 KPI cards, 4 Recharts graphs (Live Risk Distribution, Feature Importances, 2023–2024 Per-Class Test Metrics, Temp vs. Humidity Risk Scatter).
+- `FutureForecastPanel` (`+6h`, `+12h`, `+24h`, `+48h`, `+72h` projections, calibrated 4-hazard probabilities, escalation alerts, 72h `ComposedChart`, climatology comparison), `RiskPredictionCard` (What-If simulator), `"Inspect Arduino Hardware"` quick button, and searchable/filterable 755-location live inference table with smooth scroll on click.
+
+13.7 Citizen Report, Moderation & Auth (`/report`, `/admin`, `/auth/login`, `/auth/register`)
+- `/report`: Geo-tagged citizen report submission with optional photo upload (EXIF stripped server-side).
+- `/admin`: Moderator/admin review queue with keyboard shortcuts (`[A]` Approve, `[F]` Flag, `[R]` Reject), AI credibility explanation, station health overview, and audit log viewer.
+- `/auth/login` & `/auth/register`: Cookie-based JWT + CSRF authentication.
+
+================================================================================
+14. WEATHER EVENTS, ALERTS AND VERIFICATION
+================================================================================
+
+- Event Creation Sources: (1) Verified citizen reports via Kafka `main_consumer.py` (credibility `>= 0.65`), and (2) `advisory_engine.py` evaluating real non-simulated OWM/Hardware observations against `ADVISORY_THRESHOLDS` (`heatwave_watch >= 38°C`, `warning >= 40°C`, `critical >= 45°C`, `rain_watch >= 1mm/h`, `warning >= 15mm/h`, `critical >= 35mm/h`, `wind_watch >= 30km/h`, `cold_watch <= 4°C`).
+- Alert Lifecycle: Created with `is_active = True` and `expires_at = now + 6h`, broadcast via Redis `weather.alert` -> WebSocket, and automatically deactivated by `expire_stale_events()` every 15 minutes once expired.
+- Duplicate & Fake Report Safeguards: Never deletes original reports; records relationships; never auto-marks a report fake solely for differing from gridded API data (`verifier.py:12-13`).
+
+================================================================================
+15. INFRASTRUCTURE AND DEPLOYMENT
+================================================================================
+
+Step-by-step setup from scratch:
+1. Copy `.env.example` to `.env` and populate `OPENWEATHER_API_KEY`, `JWT_SECRET_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`.
+2. Start full stack: `docker compose up -d --build` (starts Postgres/PostGIS/TimescaleDB/pgvector, Zookeeper, Kafka, Kafka UI, Mosquitto, Redis, Backend, Frontend, Consumer, MQTT Bridge).
+3. Run DB migrations if needed: `docker exec nwip_backend alembic upgrade head`.
+4. (Optional) Create Kafka topics: `scripts/create_topics.ps1` (auto-create is also enabled).
+5. (Optional) Re-collect historical datasets: `python experiments/fetch_nasa_power.py`.
+6. (Optional) Retrain ML risk & forecaster models inside container (`scikit-learn 1.5.2`):
+   - `docker exec nwip_backend python /ai-engine/risk_prediction/train.py`
+   - `docker exec nwip_backend python /ai-engine/risk_prediction/train_forecaster.py`
+7. Connect Arduino over USB (`COM5`) and run host bridge:
+   `python scripts/arduino_serial_bridge.py --port COM5 --baud 9600`
+8. Run verification tests:
+   - Backend: `docker exec nwip_backend python -m pytest tests/test_ai.py tests/test_health.py tests/test_nasa_power.py -v`
+   - Frontend: `cd frontend; npx tsc --noEmit; npm run lint; npm run build`
+
+================================================================================
+16. TESTING, PERFORMANCE AND SECURITY
+================================================================================
+
+16.1 Verified Test Results (Executed 2026-12-03 after final edits)
+- Backend Pytest (`tests/test_ai.py`, `tests/test_health.py`, `tests/test_nasa_power.py`): **13/13 PASSED** (`16.97s`).
+- Frontend TypeScript (`npx tsc --noEmit`), ESLint (`npm run lint`), Production Build (`npm run build`): **Exit code 0**, 0 warnings/errors, 15 routes compiled.
+- Live HTTP Checks: `/`, `/events`, `/alerts`, `/station`, `/predictions` all returned HTTP `200`.
+
+16.2 Measured Performance
+- Kafka Producer Load Test (`results/pipeline_eval.json`): `0.0%` loss up to `200 msgs/s` (`p50 = 1.99 ms`, `p99 = 3.35 ms`).
+- ML Risk Predictor (`risk-gb-v1`): `95.95%` accuracy, `0.9152` Macro-F1 on `21,930` held-out test records.
+- Calibrated Hazard Forecaster (`hazard-cal-v1`): ROC-AUC `0.8546–0.9943`, Brier `0.0063–0.0316` across 4 hazards and 3 horizons.
+
+16.3 Security Mechanisms
+- `httpOnly` JWT cookies + CSRF token verification + bcrypt password hashing (`passlib[bcrypt]`).
+- SlowAPI rate limiting (`30/minute` on `/ai/classify`, `/ai/verify`, `/ai/predict-risk`, `/ai/detect-duplicates`).
+- Pillow EXIF/GPS metadata stripping on uploaded citizen images (`MAX_UPLOAD_SIZE_MB = 10`).
+- TLS 8883 + username/password authentication on Mosquitto MQTT bridge.
+- Known Security / Technical Debt Items: `TrustedHostMiddleware` / `CORS` configured for `localhost:3000` dev; `.env` defaults (`changeme_32char_secret_key_here!`) must be overridden for production.
+
+================================================================================
+17. RESEARCH AND ACADEMIC DOCUMENTATION
+================================================================================
+
+- Research Gap: Single-source gridded reanalysis bias and uncalibrated/leaky hazard forecasting in crowdsourced weather platforms.
+- Key Empirical Finding: Cross-dataset evaluation (`OM -> NASA`) increases anomaly FPR from `0.0541` to `0.1135`, whereas combined multi-source climatology restores FPR to `0.0542` and reduces multi-source verifier FPR by `32.3%` (`0.0334 -> 0.0226`). (Caveat: tested with synthetic `[4, 40] °C` perturbations, not real annotated misinformation).
+- Potential IEEE Paper Structure: Abstract -> I. Introduction -> II. Related Work -> III. Multi-Source System & Streaming Architecture -> IV. Chronological Anti-Leakage Verification & Calibrated Forecasting Methodology -> V. Experimental Setup & Datasets -> VI. Results & Ablation Analysis -> VII. Hardware Deployment & Limitations -> VIII. Conclusion & References (OpenWeatherMap, NASA POWER LARC, Open-Meteo ERA5, Scikit-Learn, Sentence-Transformers).
+
+================================================================================
+18. VERIFIED PROJECT STATISTICS
+================================================================================
+
+Computed directly from repository files (`2026-12-03`, excluding `node_modules`, `.next`, `.git`, `__pycache__`, `.pytest_cache`, `venv`) and live PostgreSQL (`nwip_postgres`):
+- Total Non-Ignored Files: `228` files (`309,886` total lines including CSVs/JSONs/artifacts).
+- Pure Source Code Lines:
+  - Python (`.py`): `86` files, `10,484` lines
+  - TypeScript React (`.tsx`): `23` files, `5,107` lines
+  - TypeScript (`.ts`): `6` files, `394` lines
+  - Total Python + TypeScript Source: `115` files, `15,985` lines
+- Frontend Pages: `14` App Router pages (`/`, `/admin`, `/alerts`, `/analytics`, `/auth/login`, `/auth/register`, `/dashboard`, `/events`, `/events/[id]`, `/map`, `/predictions`, `/report`, `/station`, plus `_not-found`).
+- Backend API Endpoints: `36` HTTP routes + `2` WebSocket routes (`38` total).
+- Databases: `1` unified PostgreSQL 16 engine with `4` extensions/capabilities (Relational + PostGIS + TimescaleDB + pgvector) + `1` Redis 7 cache/pubsub (`14` public tables in Postgres).
+- Live DB Record Counts: `users=4`, `stations=6` (`1` hardware + `5` simulated), `sensor_readings=623`, `weather_api_readings=2,073`, `weather_events=33`, `weather_reports=4`, `alerts=55`.
+- Historical Datasets: `54,795` Open-Meteo + `54,795` NASA POWER = `109,590` daily records (`2015–2024`, `15` cities); `7,010` NLP disaster messages.
+- Live Geographic Coverage: `28` States + `8` Union Territories (`36` GeoJSON units), `749` OpenWeatherMap districts + `6` IoT stations = `755` live evaluated locations.
+- Docker Services: `10` active/defined services (`11` entries including `simulation` profile).
+- Kafka Topics: `4` (`weather.citizen`, `weather.api`, `weather.sensor`, `weather.verified`).
+- Refresh & Cache Intervals: OWM district cache `60 min` (quota cap `45/min`, `25,000/24h`); Open-Meteo forecast cache `30 min`; UI `AutoRefreshBadge` `30s` (`/station`) & `60s` (`/`, `/events`, `/alerts`, `/predictions`).
+
+================================================================================
+19. COMPLETE END-TO-END PROJECT WORKFLOW
+================================================================================
+
+19.1 Verified End-to-End Live Weather Record Trace (Sindhudurg, Maharashtra)
+1. **Collection**: APScheduler triggers `poll_openweathermap_all_india()` (`backend/app/services/live_weather_poller.py`), checks 60-min cache & `45/min` quota, and fetches OpenWeatherMap Current Weather for `Sindhudurg, Maharashtra`.
+2. **Storage**: Stored in `weather_api_readings` (`temperature=37.99 °C`, `humidity=29.0%`, `pressure=1012.0 hPa`, `wind_speed=5.0 km/h`, `rain_1h=0.0 mm`, `recorded_at=2026-12-03T07:48:42+00:00`).
+3. **Current ML Inference**: `GET /api/v1/ai/live-risk-overview` feeds those 5 values + baseline `25.5 °C` into `WeatherRiskPredictor` (`risk-gb-v1`), yielding `risk_level="high"`, `confidence=0.9903` (`high: 0.9903, moderate: 0.0093, low: 0.0003`).
+4. **Future Forecasting**: Selecting Sindhudurg on `/predictions` triggers `GET /api/v1/ai/forecast-risk`, fetching 73 hourly Open-Meteo points, running `risk-gb-v1` on `+6h..+72h` forecast inputs, and running `hazard-cal-v1` for calibrated `+24h/+48h/+72h` hazard probabilities.
+5. **Advisory Check**: Every 2 minutes, `evaluate_platform_advisories()` evaluates non-simulated readings; if `temp >= 38.0 °C` or `<= 4.0 °C` (e.g., `Bandipora, Jammu and Kashmir`), it creates a `WeatherEvent` and linked `Alert` and broadcasts over Redis -> WebSocket.
+
+19.2 Hardware Data Workflow
+Arduino USB Serial (`COM5`, `9600` baud) -> `scripts/arduino_serial_bridge.py` (`ARDUINO_01`, `is_simulated=false`) -> `POST /api/v1/stations/data` -> TimescaleDB `sensor_readings` -> `/station` (30s `AutoRefreshBadge`) & `/predictions` (`Inspect Arduino Hardware` button).
+
+================================================================================
+20. VIVA AND LIVE DEMONSTRATION GUIDE
+================================================================================
+
+20.1 Recommended Live Demonstration Sequence
+1. **Overview (`/`)**: Show Survey-of-India 36-unit GeoJSON map, external State -> District filter, heatmap legend, and 60s `AutoRefreshBadge`.
+2. **Stations (`/station`)**: Point out `1 Hardware` (`ARDUINO_01`) vs `5 Simulated [S]` segregation, live 24h/7d Tufte small multiples, and NASA POWER vs. Open-Meteo 2015–2024 historical comparison.
+3. **ML Predictions & 72h Forecasting (`/predictions`)**: Show 755 live evaluated locations, 4 analytical Recharts graphs, click **"Inspect Arduino Hardware"** and a high-risk district, show `+6h..+72h` projections vs. calibrated hazard probabilities, and test a What-If scenario in `RiskPredictionCard`.
+4. **Events & Alerts (`/events`, `/alerts`)**: Show source breakdown (`citizen`, `iot`, `api`, `social`), CSV export, provenance (`issued_by`, `data_source`), and live WebSocket badge.
+5. **Citizen Report & Moderation (`/report`, `/admin`)**: Submit a sample report and show AI classification + credibility score in `/admin`.
+
+20.2 50 Technical Viva Questions & Evidence-Based Answers
+1. Q: What is NWIP? A: National Weather Intelligence Platform (SIH26069), fusing live APIs, Arduino hardware, citizen reports, and 10-year historical climatology with ML risk & forecasting.
+2. Q: How do you prevent exceeding OpenWeatherMap free-tier limits? A: 60-minute per-district cache + hard caps of `45 calls/min` and `25,000 calls/24h` in `live_weather_poller.py:52-53`.
+3. Q: How is physical hardware separated from simulated stations? A: Boolean `is_simulated` column in `stations` table (`false` for `ARDUINO_01`, `true` for 5 `[S]` nodes) and filtered in `advisory_engine.py`.
+4. Q: Which parameters does the Arduino physically measure? A: Temperature (°C) and relative humidity (%) over USB Serial (`COM5` @ `9600` baud); pressure/wind default to `1013 hPa` / `10 km/h` if no sensor is attached.
+5. Q: Why use TimescaleDB for `sensor_readings`? A: Hypertable partitioning on `recorded_at` optimizes time-series queries (`24h`/`7d` windows).
+6. Q: Why use PostGIS? A: Spatial `geometry(Point, 4326)` columns with GIST indexing for geographic bounding and proximity queries.
+7. Q: Why use pgvector? A: Stores 384-dim `all-MiniLM-L6-v2` embeddings with HNSW indexing for fast cosine-similarity duplicate detection.
+8. Q: What NLP model classifies citizen reports? A: `TfidfVectorizer` (1–2 n-grams) + `LogisticRegression` (`class_weight="balanced"`) across 7 hazard categories (`classifier.py`).
+9. Q: Why did `char_ngram_linear_svc` score highest offline? A: Accuracy `0.8061 ± 0.0074`, Macro-F1 `0.7498 ± 0.0147` on 7,010 disaster messages, outperforming keyword rules (`0.6719`).
+10. Q: How does duplicate detection avoid false merges? A: Requires all three gates: SBERT cosine `>= 0.85`, Haversine distance `<= 50 km`, and time delta `<= 24 hours`.
+11. Q: Does duplicate detection delete reports? A: No; it links/aggregates evidence into `WeatherEvent` and preserves original reports.
+12. Q: How is citizen report credibility calculated? A: `0.30*text + 0.20*source + 0.25*location + 0.25*physical` (`verifier.py:22-27`), with `>= 0.65` accepted and `< 0.35` flagged.
+13. Q: Why combine NASA POWER and Open-Meteo? A: Reduces single-product reanalysis bias; multi-source ablation cuts FPR by 32.3% (`0.0334 -> 0.0226`).
+14. Q: What happens when `OM -> NASA` cross-dataset shift occurs? A: Gradient Boosting FPR doubles (`0.0541 -> 0.1135`) unless trained on combined multi-source data (`0.0542`).
+15. Q: What is the difference between `risk-gb-v1` and `hazard-cal-v1`? A: `risk-gb-v1` classifies current weather snapshots (`low`/`moderate`/`high`), while `hazard-cal-v1` predicts calibrated future (+24h/48h/72h) probabilities for 4 specific hazards.
+16. Q: What does "High Risk · 99%" mean? A: Model classification confidence (`max(predict_proba)`) on the current snapshot—NOT future disaster probability.
+17. Q: How do you prevent data leakage in `hazard-cal-v1`? A: Strict chronological split (`2015–2020` train, `2021–2022` calibration, `2023–2024` test), day-`t` features predicting day-`t+h` targets, and climatology computed on `2015–2020` only.
+18. Q: Why use `CalibratedClassifierCV(method="sigmoid")`? A: Raw tree ensembles can output overconfident probabilities; Platt/sigmoid calibration on 2021–2022 aligns predicted probabilities with observed frequencies (Brier `0.0063–0.0316`).
+19. Q: Why is `F1_at_0_5` low (`0.0773`) for `heavy_rainfall` even though ROC-AUC is `0.9189`? A: Heavy rainfall (`>= 25 mm/day`) is rare (`3.5%` positive rate), so calibrated probabilities rarely exceed `0.50`; ROC-AUC and Brier score measure ranking/calibration better than a 0.5 cutoff.
+20. Q: Where does the 72-hour forecast data come from? A: Open-Meteo Hourly Forecast API (`temperature_2m`, `relative_humidity_2m`, `precipitation`, `wind_speed_10m` in `km/h`, `surface_pressure`), cached 30 min.
+21. Q: How are 6h and 12h hazard probabilities handled? A: Forecast risk uses the exact `+6h`/`+12h` Open-Meteo hourly inputs; calibrated daily hazard models map `+6h`/`+12h` to the `+24h` calibrated horizon and label this explicitly.
+22. Q: What is `heat_humidity_index`? A: `temperature_c + 0.1 * humidity_pct`, capturing combined thermal-moisture stress.
+23. Q: What is `precip_wind_interaction`? A: `precipitation_mm * wind_speed_kmh`, capturing storm severity.
+24. Q: How does fallback climatology work for unlisted cities? A: Returns `25.5 °C` explicitly labeled `"All-India Seasonal Fallback (25.5 °C)"` instead of fabricating city baselines.
+25. Q: Is SHAP implemented? A: No; global `feature_importances_` and deterministic `explain_current_risk()` rules are used instead.
+26. Q: Are Platform Advisories generated by ML? A: No; `advisory_engine.py` uses deterministic meteorological thresholds on real non-simulated readings.
+27. Q: How do WebSockets stay real-time across workers? A: `main_consumer.py` and `advisory_engine.py` publish to Redis Pub/Sub (`weather.event`, `weather.alert`), which FastAPI fans out to WebSocket clients.
+28. Q: Why does `main_consumer.py` use Kafka? A: Decouples citizen/IoT ingestion from heavier NLP, SBERT embedding, and DB verification workloads (`0.0%` loss at `200 msgs/s`).
+29. Q: How are citizen uploaded photos sanitized? A: Pillow strips EXIF and GPS metadata before saving (`reports.py`).
+30. Q: How is authentication secured? A: `httpOnly` HS256 JWT cookies, CSRF validation, and `bcrypt` password hashing.
+31. Q: What happens if a citizen submits `85 °C`? A: `IMPLAUSIBLE_PATTERNS` + `PHYSICAL_LIMITS` (`[-20, 55] °C`) sharply reduce `text_score` and `physical_plausibility_score`, flagging the report (`< 0.35`).
+32. Q: Why never auto-reject solely for differing from OpenWeatherMap? A: Gridded/city APIs miss localized microclimates; `verifier.py` routes borderline cases to `pending_review` for human moderators.
+33. Q: How many Indian states/UTs and districts are covered? A: 28 States + 8 UTs (36 GeoJSON units) and 749 OpenWeatherMap districts.
+34. Q: How is `scikit-learn` version compatibility handled? A: Production models (`risk_predictor_v1.joblib`, `hazard_forecaster_v1.joblib`) were trained inside `nwip_backend` (`scikit-learn 1.5.2`) to match runtime.
+35. Q: What is the correlation between NASA POWER and Open-Meteo temperature? A: `r = 0.9636`, MAE `1.2368 °C` across 54,795 paired days (`results/nasa_dataset_summary.json`).
+36. Q: Why is precipitation correlation lower (`r = 0.6812`)? A: Convective rainfall is highly localized and differs more between satellite/reanalysis grids than smooth temperature fields.
+37. Q: How are stale alerts cleaned up? A: `expire_stale_events()` runs every 15 minutes in APScheduler and deactivates alerts past `expires_at` (`6h`).
+38. Q: What is `AutoRefreshBadge`? A: A 1-second ticking countdown UI component triggering live API refreshes every `30s` (`/station`) or `60s` (`/`, `/events`, `/alerts`, `/predictions`).
+39. Q: What happens when you click a row in `/predictions`? A: Smooth-scrolls to the top, fetches Open-Meteo 72h forecast for that location, and pre-fills the What-If simulator.
+40. Q: How is bilingual support implemented? A: English/Hindi dictionary (`LABELS` in `frontend/lib/bulletin.ts`) persisted in `localStorage` (`nwip_lang`).
+41. Q: How is MQTT secured? A: Mosquitto port `8883` with TLS CA/server certs (`infrastructure/docker/certs/`) and password file (`passwd`).
+42. Q: What happens if Open-Meteo forecast API is unreachable? A: `forecast_service.py` uses a 30-min cache; if uncached and down, `/forecast-risk` returns HTTP `502` and the UI displays an error banner without fabricating forecasts.
+43. Q: Why are `verification_results` and `audit_logs` at `0` rows right now? A: Because current live events were generated by `advisory_engine.py` from OWM readings rather than moderator-reviewed citizen reports.
+44. Q: How many unit/integration tests pass right now? A: `13/13` tests in `tests/test_ai.py`, `tests/test_health.py`, and `tests/test_nasa_power.py`.
+45. Q: What is a key limitation of the anomaly ablation study? A: It uses synthetic temperature perturbations `[4, 40] °C` rather than real annotated citizen misinformation.
+46. Q: Why use `GradientBoostingClassifier` for `risk-gb-v1`? A: Captures non-linear interactions (e.g., high temp + high humidity or rain + wind) with fast millisecond inference and 95.95% test accuracy.
+47. Q: What is the `temp_anomaly_c` feature in `hazard-cal-v1`? A: Signed `temp_mean_c - clim_mean_c` (using 2015–2020 training climatology) so the model distinguishes unusual heat/cold from normal seasonal warmth.
+48. Q: How does `Leaflet` avoid Next.js SSR errors? A: Imported via `next/dynamic(..., { ssr: false })` in `page.tsx` and `map/page.tsx`.
+49. Q: What is the retention policy for raw citizen reports? A: `REPORT_RETENTION_DAYS = 30` (`purge_consolidated_reports()` runs every 24h).
+50. Q: How can the platform scale in production? A: Stateless FastAPI workers behind a load balancer, Kafka consumer group horizontal scaling, Redis Cluster, and managed TimescaleDB/PostGIS.
+
+================================================================================
+21. COMPLETE PROJECT FILE REFERENCE
+================================================================================
+
+- Root Configs: `docker-compose.yml`, `.env.example`, `README.md`, `tillnow.txt`, `detail.txt`.
+- Backend (`backend/app/`):
+  - `main.py` (FastAPI app + APScheduler lifespan)
+  - `core/config.py`, `core/rate_limit.py`, `core/logging.py`, `core/security.py`
+  - `api/v1/router.py`, `api/v1/endpoints/{health,auth,weather,reports,stations,analytics,admin_reports,ai,ws}.py`
+  - `services/live_weather_poller.py`, `services/advisory_engine.py`, `services/forecast_service.py`
+  - `models/{user,station,weather_api_reading,weather_event,weather_report,alert,audit_log}.py`
+  - `data/india_districts.json` (749 districts)
+  - `tests/{test_ai,test_health,test_nasa_power}.py`
+- AI Engine (`ai-engine/`):
+  - `classification/{classifier.py,train.py}`
+  - `deduplication/deduplicator.py`
+  - `verification/{verifier.py,climatology.py}`
+  - `risk_prediction/{predictor.py,train.py,forecaster.py,train_forecaster.py}`
+  - `trained_models/{classifier_v1.joblib,classifier_v2_real.joblib,risk_predictor_v1.joblib,hazard_forecaster_v1.joblib,*.json}`
+  - `data/{climatology.json,nasa_power_climatology.json,historical_comparison.json}`
+- Data Pipeline (`data-pipeline/`):
+  - `consumers/{main_consumer.py,mqtt_kafka_bridge.py}`, `mqtt/simulated_stations.py`
+- Hardware & Scripts (`scripts/`):
+  - `arduino_serial_bridge.py`, `seed.py`, `create_topics.{ps1,sh}`
+- Experiments & Results (`experiments/`, `results/`):
+  - `experiments/fetch_nasa_power.py`, `experiments/data/{open_meteo_dataset,nasa_power_dataset,disaster_messages,disaster_categories}.csv`
+  - `results/{classifier_eval,dedup_eval,pipeline_eval,nasa_dataset_summary,nasa_cross_dataset_eval,nasa_ablation_eval,risk_predictor_eval,hazard_forecaster_eval}.json`
+- Frontend (`frontend/`):
+  - `app/{page,map/page,events/page,events/[id]/page,alerts/page,station/page,analytics/page,predictions/page,report/page,admin/page,dashboard/page,auth/login/page,auth/register/page}.tsx`
+  - `components/bulletin/BulletinShell.tsx`, `components/map/{MapContent,MapToolbar}.tsx`, `components/charts/{RiskPredictionCard,FutureForecastPanel,HistoricalComparisonPanel,TufteSmallMultiples}.tsx`, `components/stations/StationList.tsx`, `components/ui/AutoRefreshBadge.tsx`
+  - `hooks/useWebSocket.ts`, `lib/{bulletin,apiError}.ts`, `public/geo/{india_states,south_asia}.geojson`
+
+================================================================================
+22. IMPLEMENTATION STATUS AND TECHNICAL AUDIT
+================================================================================
+
+22.1 Feature Classification Matrix
+- **Fully Implemented & Tested**:
+  - Live 749-district OpenWeatherMap polling with 45/min & 25k/24h quota guards
+  - `risk-gb-v1` current risk classifier (`POST /ai/predict-risk`, `GET /ai/live-risk-overview`)
+  - `hazard-cal-v1` calibrated 24h–72h hazard forecaster + Open-Meteo 72h hourly forecast (`GET /ai/forecast-risk`)
+  - NASA POWER + Open-Meteo 2015–2024 historical pipeline & `/station` / `/analytics` charts
+  - Events (`/events`), Alerts (`/alerts`), Map (`/`, `/map`), Predictions (`/predictions`), and `AutoRefreshBadge`
+  - Backend unit/API tests (`13/13` passing) and Frontend strict TS/ESLint/Next.js build (`0` errors)
+- **Implemented, Partially Exercised at Runtime**:
+  - Kafka `main_consumer.py` + `weather_reports` (`4` rows currently) + `admin_reports.py` moderation (`audit_logs = 0`, `verification_results = 0`, `duplicate_matches = 0` in live DB)
+  - Arduino hardware bridge (`ARDUINO_01` registered with `is_simulated=false` and live rows in `sensor_readings`, though host script `arduino_serial_bridge.py` must be running when USB board is plugged in)
+- **Simulated / Demonstration-Only**:
+  - 5 simulated IoT nodes (`DL001`, `MH001`, `PB001`, `RJ001`, `TN001`, `is_simulated=true`, `[S]` badge)
+  - Optional `station-simulator` Docker profile
+  - Synthetic `[4, 40] °C` perturbations used in `nasa_ablation_eval.json` and `nasa_cross_dataset_eval.json`
+
+22.2 Technical Audit Findings (Honest Assessment)
+- **Unit & Feature Consistency**: `weather_api_readings.wind_speed` is normalized to `km/h`; Open-Meteo forecast requests `&wind_speed_unit=kmh` explicitly; rolling 24h sum bridges hourly precipitation to daily-trained `risk-gb-v1`.
+- **Missing Hardware Sensors**: `ARDUINO_01` measures `temperature` and `humidity`; `pressure` (`1013 hPa`), `wind_speed` (`10 km/h`), and `rain_mm` (`0 mm`) use safe defaults during ML inference.
+- **Unresolved Technical Debt**:
+  - `classifier_v1.joblib` logs `InconsistentVersionWarning` (`1.9.1` pickled vs `1.5.2` container), whereas `risk_predictor_v1.joblib` and `hazard_forecaster_v1.joblib` were trained natively in `1.5.2`.
+  - Repository does not commit the raw `.ino` Arduino sketch file (firmware resides on the microcontroller).
+  - `heavy_rainfall` F1 at `0.5` cutoff is low due to `3.5%` class imbalance (mitigated by showing calibrated probabilities rather than binary cutoffs).
+  - Sub-daily `+6h` / `+12h` hazard probabilities inherit `+24h` calibrated daily models.
+
+================================================================================
+23. FUTURE SCOPE AND IMPROVEMENTS (NOT YET IMPLEMENTED)
+================================================================================
+
+- **Short-Term**: Commit `.ino` Arduino firmware sketch; add `BME280` (pressure) and tipping-bucket rain gauge hardware sensors; compute 2015–2024 climatology baselines for all 749 districts (beyond the 15 benchmark cities) using Open-Meteo Archive.
+- **Medium-Term**: Train sub-daily (`6h`/`12h`) calibrated hazard models on hourly ERA5 data; integrate official IMD RSS/CAP alert feeds; add SHAP waterfall plots for per-prediction explainability.
+- **Long-Term**: Collect real annotated citizen misinformation corpus for verifier evaluation; deploy Kubernetes autoscaling with managed TimescaleDB/PostGIS and multi-region Kafka.
+
+================================================================================
+24. AI CONTEXT TRANSFER SUMMARY
+================================================================================
+
+Project: National Weather Intelligence Platform (NWIP / SIH26069), Commit `11f7689`, Version `1.0.0`.
+Stack: Next.js 14 + TypeScript + Tailwind + Leaflet + Recharts (`:3000`) | FastAPI + APScheduler + SQLAlchemy (`:8000`) | PostgreSQL 16 + PostGIS + TimescaleDB + pgvector (`:5432`) | Kafka (`:9092`) | Mosquitto TLS MQTT (`:8883`) | Redis Pub/Sub (`:6379`) | 10-service Docker Compose.
+Data: 749 Indian districts (28 States + 8 UTs) polled on OpenWeatherMap within 45/min & 25k/24h caps (60-min cache); 54,795 NASA POWER + 54,795 Open-Meteo daily records (2015–2024, 15 cities, Temp `r=0.9636`); live Arduino USB Serial (`ARDUINO_01`, `is_simulated=false`); 5 `[S]` simulated nodes; 72h Open-Meteo hourly forecast (30-min cache).
+AI/ML:
+1. NLP Classifier (`TF-IDF + LogisticRegression`, benchmark best `char_ngram_linear_svc` Acc `0.8061`, Macro-F1 `0.7498`).
+2. Semantic Dedup (`all-MiniLM-L6-v2` + 50km/24h gates, test F1 `1.0000` on 700 pairs).
+3. Credibility Verifier (`0.30*text + 0.20*source + 0.25*loc + 0.25*phys`, multi-source OM+NASA FPR `0.0226` vs `0.0334` OM-only).
+4. Current Risk (`risk-gb-v1`, `GradientBoostingClassifier`, 8 features, 2023–2024 Acc `0.9595`, Macro-F1 `0.9152`).
+5. Calibrated 24h–72h Hazard Forecaster (`hazard-cal-v1`, 12 sigmoid-calibrated `GradientBoostingClassifier` models, zero-leakage 2015–2020/2021–2022/2023–2024 splits, ROC-AUC `0.8546–0.9943`, Brier `0.0063–0.0316`).
+Verification (2026-12-03): `13/13` pytest passed; frontend `tsc`/`lint`/`build` passed (`0` errors); `755` live locations evaluated; `228` repo files (`15,985` Python+TS source lines).
+================================================================================
+END OF DOCUMENT
+================================================================================

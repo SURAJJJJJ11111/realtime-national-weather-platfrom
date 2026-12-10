@@ -122,6 +122,9 @@ class WeatherClassifier:
     def _load_from_path(self, path: str):
         data = joblib.load(path)
         self.pipeline = data["pipeline"]
+        clf = getattr(self.pipeline, "named_steps", {}).get("clf")
+        if clf is not None and not hasattr(clf, "multi_class"):
+            clf.multi_class = "auto"
         self.label_encoder = data["label_encoder"]
         self.version = data.get("version", os.path.basename(path).replace("classifier_", "").replace(".joblib", ""))
         self._trained = True

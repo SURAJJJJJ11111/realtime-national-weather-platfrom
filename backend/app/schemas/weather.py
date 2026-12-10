@@ -1,8 +1,8 @@
 """
 Pydantic v2 schemas for weather events.
 """
-from pydantic import BaseModel, ConfigDict, field_validator
-from typing import Optional, List
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 import uuid
 
@@ -33,6 +33,8 @@ class WeatherEventOut(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    is_demo: bool = False
+    source_breakdown: Dict[str, int] = Field(default_factory=dict)
 
 
 class WeatherEventList(BaseModel):
@@ -41,3 +43,14 @@ class WeatherEventList(BaseModel):
     page: int
     page_size: int
     pages: int
+    summary: Dict[str, int] = Field(default_factory=dict)
+
+
+class WeatherEventDetailOut(WeatherEventOut):
+    issued_by: Optional[str] = None
+    data_source: Optional[str] = None
+    linked_alerts: List[Dict[str, Any]] = Field(default_factory=list)
+    citizen_reports: List[Dict[str, Any]] = Field(default_factory=list)
+    verification_history: List[Dict[str, Any]] = Field(default_factory=list)
+    iot_readings: List[Dict[str, Any]] = Field(default_factory=list)
+    api_readings: List[Dict[str, Any]] = Field(default_factory=list)

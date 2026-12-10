@@ -90,9 +90,36 @@ async def lifespan(app: FastAPI):
     scheduler = None
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
+        from app.services.live_weather_poller import (
+            poll_openweathermap_all_india,
+            generate_simulated_station_readings,
+        )
         scheduler = BackgroundScheduler()
         scheduler.add_job(expire_stale_events, "interval", minutes=15, id="expire_stale_events")
         scheduler.add_job(purge_consolidated_reports, "interval", hours=24, id="purge_consolidated_reports")
+        scheduler.add_job(poll_openweathermap_all_india, "interval", minutes=1, id="poll_openweathermap_all_india")
+        from app.services.advisory_engine import evaluate_platform_advisories
+        scheduler.add_job(evaluate_platform_advisories, "interval", minutes=2, id="evaluate_platform_advisories")
+        scheduler.add_job(
+            evaluate_platform_advisories,
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=12),
+            id="initial_advisory_eval",
+        )
+        scheduler.add_job(generate_simulated_station_readings, "interval", minutes=2, id="generate_simulated_station_readings")
+        # Run initial simulated backfill & live OWM poll shortly after startup without blocking uvicorn
+        scheduler.add_job(
+            lambda: generate_simulated_station_readings(backfill_if_empty=True),
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=3),
+            id="initial_sim_backfill",
+        )
+        scheduler.add_job(
+            poll_openweathermap_all_india,
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=5),
+            id="initial_owm_poll",
+        )
         scheduler.start()
     except Exception as exc:
         logger.warning("Could not start APScheduler", error=str(exc))

@@ -4,9 +4,12 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
 import StationList, { StationItem } from "@/components/stations/StationList";
+import MapToolbar from "@/components/map/MapToolbar";
+import AutoRefreshBadge from "@/components/ui/AutoRefreshBadge";
 import type {
   MapApiReadingItem,
   MapEventItem,
+  MapLayerType,
 } from "@/components/map/MapContent";
 import { formatAge, formatTimeIST, severityWord } from "@/lib/bulletin";
 
@@ -17,7 +20,14 @@ export default function HomePage() {
   const [events, setEvents] = useState<MapEventItem[]>([]);
   const [stations, setStations] = useState<StationItem[]>([]);
   const [apiReadings, setApiReadings] = useState<MapApiReadingItem[]>([]);
+  const [selectedState, setSelectedState] = useState<string>("");
+  const [selectedCity, setSelectedCity] = useState<string>("");
+  const [activeLayer, setActiveLayer] = useState<MapLayerType>("temperature");
+  const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [catalogTotal, setCatalogTotal] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const [refreshingLive, setRefreshingLive] = useState(false);
   const [stationError, setStationError] = useState<string | null>(null);
   const [issuedAt, setIssuedAt] = useState<string | null>(null);
 
@@ -39,6 +49,8 @@ export default function HomePage() {
       setEvents(evList);
       setStations(stList);
       setApiReadings(apiList);
+      setLastUpdatedAt(apiRes?.last_updated_at ?? apiList[0]?.recorded_at ?? null);
+      setCatalogTotal(apiRes?.catalog_total ?? apiList.length);
 
       const latestIso =
         apiList[0]?.recorded_at ??
@@ -57,6 +69,48 @@ export default function HomePage() {
     loadAll();
   }, [loadAll]);
 
+  async function handleRefreshLive() {
+    setRefreshingLive(true);
+    try {
+      const qs = selectedState ? `?state=${encodeURIComponent(selectedState)}` : "";
+      await fetch(`${API_BASE}/api/v1/weather/refresh-live${qs}`, { method: "POST" });
+      await loadAll();
+    } finally {
+      setRefreshingLive(false);
+    }
+  }
+
+  const allStates = Array.from(
+    new Set([
+      ...apiReadings.map((r) => r.state).filter((s): s is string => Boolean(s)),
+      ...stations.map((s) => s.state).filter(Boolean),
+      ...events.map((e) => e.state).filter(Boolean),
+    ])
+  ).sort();
+
+  const allDistricts = Array.from(
+    new Set([
+      ...apiReadings
+        .filter((r) => !selectedState || (r.state ?? "").toLowerCase() === selectedState.toLowerCase())
+        .map((r) => r.city)
+        .filter((c): c is string => Boolean(c)),
+      ...stations
+        .filter((s) => !selectedState || s.state.toLowerCase() === selectedState.toLowerCase())
+        .map((s) => s.city)
+        .filter((c): c is string => Boolean(c)),
+    ])
+  ).sort();
+
+  const matchLoc = (st?: string | null, ct?: string | null) => {
+    if (selectedState && (st ?? "").toLowerCase() !== selectedState.toLowerCase()) return false;
+    if (selectedCity && (ct ?? "").toLowerCase() !== selectedCity.toLowerCase()) return false;
+    return true;
+  };
+
+  const filteredEvents = events.filter((e) => matchLoc(e.state, e.city));
+  const filteredStations = stations.filter((s) => matchLoc(s.state, s.city));
+  const filteredApiReadings = apiReadings.filter((r) => matchLoc(r.state, r.city));
+
   return (
     <BulletinShell issuedAt={issuedAt}>
       {/* Top 12-column overview: Map + Active Events Summary */}
@@ -67,12 +121,57 @@ export default function HomePage() {
               National Weather Overview
             </h1>
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-              <span>Live station (blue dot)</span>
-              <span>Simulated station (SIM)</span>
-              <span className="font-mono text-[#1d4ed8] dark:text-blue-400">27° OWM Live</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#1d4ed8] inline-block" /> Hardware IoT
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full border border-slate-500 bg-white inline-block" /> Simulated [S]
+              </span>
+              <span className="font-mono text-[#1d4ed8] dark:text-blue-400">27° OWM Live API</span>
+              <AutoRefreshBadge intervalSeconds={60} onRefresh={loadAll} />
+              <button
+                type="button"
+                onClick={handleRefreshLive}
+                disabled={refreshingLive}
+                className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                {refreshingLive ? "Refreshing..." : "Refresh Live"}
+              </button>
             </div>
           </div>
-          <MapContent events={events} stations={stations} apiReadings={apiReadings} />
+
+          <MapToolbar
+            states={allStates}
+            districts={allDistricts}
+            selectedState={selectedState}
+            selectedCity={selectedCity}
+            activeLayer={activeLayer}
+            showHeatmap={showHeatmap}
+            lastUpdatedAt={lastUpdatedAt}
+            districtCoverage={{ live: apiReadings.length, total: catalogTotal || apiReadings.length }}
+            onStateChange={setSelectedState}
+            onCityChange={setSelectedCity}
+            onLayerChange={setActiveLayer}
+            onToggleHeatmap={() => setShowHeatmap((v) => !v)}
+            onReset={() => {
+              setSelectedState("");
+              setSelectedCity("");
+            }}
+          />
+
+          <MapContent
+            events={events}
+            stations={stations}
+            apiReadings={apiReadings}
+            selectedState={selectedState}
+            selectedCity={selectedCity}
+            activeLayer={activeLayer}
+            showHeatmap={showHeatmap}
+            onStateChange={(st) => {
+              setSelectedState(st);
+              setSelectedCity("");
+            }}
+          />
         </div>
 
         <aside className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden flex flex-col">
@@ -89,13 +188,13 @@ export default function HomePage() {
                 <div key={i} className="h-12 bg-slate-100 dark:bg-slate-800 rounded" />
               ))}
             </div>
-          ) : events.length === 0 ? (
+          ) : filteredEvents.length === 0 ? (
             <p className="p-4 text-sm text-slate-500 dark:text-slate-400">
-              No active weather events reported.
+              No active weather events reported{selectedState ? ` in ${selectedState}` : ""}.
             </p>
           ) : (
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
-              {events.slice(0, 8).map((ev) => {
+              {filteredEvents.slice(0, 8).map((ev) => {
                 const level = severityWord(ev.severity);
                 const levelCls =
                   level === "Critical"
@@ -147,7 +246,7 @@ export default function HomePage() {
         </div>
 
         <StationList
-          stations={stations}
+          stations={filteredStations}
           loading={loading}
           error={stationError}
           onRetry={loadAll}
@@ -166,14 +265,14 @@ export default function HomePage() {
             </p>
           </div>
           <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-            {apiReadings.length} cities
+            {filteredApiReadings.length} cities
           </span>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
-          {apiReadings.length === 0 ? (
+          {filteredApiReadings.length === 0 ? (
             <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
-              No live OpenWeatherMap API readings recorded yet.
+              No live OpenWeatherMap API readings recorded{selectedState ? ` for ${selectedState}` : " yet"}.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -190,7 +289,7 @@ export default function HomePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {apiReadings.map((r) => (
+                  {filteredApiReadings.map((r) => (
                     <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                       <td className="py-3 px-4">
                         <div className="text-sm font-medium text-slate-900 dark:text-slate-100">

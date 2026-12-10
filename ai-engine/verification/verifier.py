@@ -67,6 +67,7 @@ class VerificationResult:
     api_reference_temp: Optional[float]
     api_reference_humidity: Optional[float]
     processed_at: str
+    nasa_reference_temp: Optional[float] = None
 
 
 def _text_plausibility(description: str) -> tuple[float, bool]:
@@ -136,10 +137,18 @@ def _physical_plausibility(
     climatology_std: Optional[float] = None,
     daily_temp_min: Optional[float] = None,
     daily_temp_max: Optional[float] = None,
+    nasa_climatology_mean: Optional[float] = None,
+    nasa_climatology_std: Optional[float] = None,
+    nasa_daily_temp_min: Optional[float] = None,
+    nasa_daily_temp_max: Optional[float] = None,
 ) -> float:
     """
     Score based on physical realism, cross-source consistency (nearest station + API),
-    per-city/day-of-year climatology, and daily min/max range.
+    per-city/day-of-year climatology (Open-Meteo and/or NASA POWER), and daily min/max range.
+
+    Note: Agreement between gridded products (Open-Meteo and NASA POWER) is NOT treated
+    as independent ground-truth confirmation; multi-source climatology instead forms a
+    conservative physical plausibility envelope to reduce single-product grid bias.
     """
     score = 1.0
 
@@ -148,7 +157,7 @@ def _physical_plausibility(
         if not (PHYSICAL_LIMITS["temperature_min"] <= reported_temp <= PHYSICAL_LIMITS["temperature_max"]):
             score -= 0.7
 
-        # 2. Cross-source comparison against nearest station and API reading
+        # 2. Cross-source comparison against nearest station and live API reading
         ref_deltas = []
         if station_temp is not None:
             ref_deltas.append(abs(reported_temp - station_temp))
@@ -164,18 +173,36 @@ def _physical_plausibility(
             elif avg_delta > 8:
                 score -= 0.15
 
-        # 3. Climatology z-score check (per-city / day-of-year historical distribution)
-        if climatology_mean is not None:
-            std = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
-            z = abs(reported_temp - climatology_mean) / std
+        # 3. Climatology z-score check (Open-Meteo and/or NASA POWER historical distribution)
+        eff_mean: Optional[float] = None
+        eff_std: float = 3.0
+        if climatology_mean is not None and nasa_climatology_mean is not None:
+            s_om = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
+            s_na = max(float(nasa_climatology_std) if nasa_climatology_std is not None else 3.0, 1.0)
+            eff_mean = 0.5 * (float(climatology_mean) + float(nasa_climatology_mean))
+            inter_spread = 0.5 * abs(float(climatology_mean) - float(nasa_climatology_mean))
+            eff_std = max(math.sqrt(0.5 * (s_om ** 2 + s_na ** 2) + inter_spread ** 2), 1.0)
+        elif climatology_mean is not None:
+            eff_mean = float(climatology_mean)
+            eff_std = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
+        elif nasa_climatology_mean is not None:
+            eff_mean = float(nasa_climatology_mean)
+            eff_std = max(float(nasa_climatology_std) if nasa_climatology_std is not None else 3.0, 1.0)
+
+        if eff_mean is not None:
+            z = abs(reported_temp - eff_mean) / eff_std
             if z > 5.0:
                 score -= 0.35
             elif z > 3.0:
                 score -= 0.15
 
-        # 4. Daily min/max range check
-        if daily_temp_min is not None and daily_temp_max is not None:
-            if reported_temp < daily_temp_min - 5.0 or reported_temp > daily_temp_max + 5.0:
+        # 4. Daily min/max range check (conservative envelope when both sources are available)
+        mins = [v for v in (daily_temp_min, nasa_daily_temp_min) if v is not None]
+        maxs = [v for v in (daily_temp_max, nasa_daily_temp_max) if v is not None]
+        if mins and maxs:
+            eff_min = min(mins)
+            eff_max = max(maxs)
+            if reported_temp < eff_min - 5.0 or reported_temp > eff_max + 5.0:
                 score -= 0.25
 
     return max(0.0, min(1.0, score))
@@ -208,6 +235,10 @@ def compute_credibility(
     daily_temp_max: Optional[float] = None,
     custom_weights: Optional[dict] = None,
     custom_thresholds: Optional[dict] = None,
+    nasa_climatology_mean: Optional[float] = None,
+    nasa_climatology_std: Optional[float] = None,
+    nasa_daily_temp_min: Optional[float] = None,
+    nasa_daily_temp_max: Optional[float] = None,
 ) -> VerificationResult:
     """
     Main entry point for credibility scoring.
@@ -231,6 +262,10 @@ def compute_credibility(
         climatology_std=climatology_std,
         daily_temp_min=daily_temp_min,
         daily_temp_max=daily_temp_max,
+        nasa_climatology_mean=nasa_climatology_mean,
+        nasa_climatology_std=nasa_climatology_std,
+        nasa_daily_temp_min=nasa_daily_temp_min,
+        nasa_daily_temp_max=nasa_daily_temp_max,
     )
 
     credibility = (
@@ -267,7 +302,13 @@ def compute_credibility(
         std = max(float(climatology_std) if climatology_std is not None else 3.0, 1.0)
         if abs(reported_temp - climatology_mean) / std > 3.0:
             reasons.append(
-                f"Reported temperature ({reported_temp}°C) is >3 SD from climatology ({climatology_mean:.1f}°C)."
+                f"Reported temperature ({reported_temp}°C) is >3 SD from Open-Meteo climatology ({climatology_mean:.1f}°C)."
+            )
+    if nasa_climatology_mean is not None and reported_temp is not None:
+        n_std = max(float(nasa_climatology_std) if nasa_climatology_std is not None else 3.0, 1.0)
+        if abs(reported_temp - nasa_climatology_mean) / n_std > 3.0:
+            reasons.append(
+                f"Reported temperature ({reported_temp}°C) is >3 SD from NASA POWER climatology ({nasa_climatology_mean:.1f}°C)."
             )
     if not reasons:
         reasons.append("No major red flags detected. Score based on weighted sub-criteria.")
@@ -287,6 +328,7 @@ def compute_credibility(
         api_reference_temp=api_temp,
         api_reference_humidity=api_humidity,
         processed_at=datetime.now(timezone.utc).isoformat(),
+        nasa_reference_temp=nasa_climatology_mean,
     )
 
 

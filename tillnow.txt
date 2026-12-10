@@ -1,0 +1,111 @@
+You are an expert technical writer and IEEE capstone report author. Using ONLY the verified system architecture, implemented modules, live hardware/API integrations, and measured experimental results below, write a complete, formal Capstone / IEEE Project Report for the **National Weather Intelligence Platform (NWIP — SIH26069)**. Do not invent or extrapolate any numbers not listed here.
+
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+- Project Name: National Weather Intelligence Platform (NWIP / SIH26069)
+- Goal: A real-time, multi-source weather intelligence, crowdsourced hazard verification, and historical climatology validation platform for India.
+- Tech Stack:
+  - Frontend: Next.js 14 (App Router), TypeScript (strict mode), Tailwind CSS, Leaflet (interactive India synoptic map), Recharts (historical comparison charts), Tufte-style SVG small multiples, WebSocket live alerts, Light/Dark theme, English/Hindi toggle.
+  - Backend: FastAPI (Python), SQLAlchemy 2.0, Alembic migrations, Pydantic v2, APScheduler, JWT httpOnly cookies + CSRF protection, bcrypt, SlowAPI rate limiting.
+  - Streaming & Messaging: Apache Kafka + Zookeeper, Eclipse Mosquitto MQTT broker (TLS 8883 + bridge), Redis pub/sub (WebSocket fanout).
+  - Databases: PostgreSQL 16 + PostGIS (spatial queries) + TimescaleDB (sensor time-series) + pgvector (semantic duplicate detection).
+  - Containerization: 10-service Docker Compose stack (`postgres`, `zookeeper`, `kafka`, `kafka-ui`, `mosquitto`, `redis`, `backend`, `frontend`, `consumer`, `mqtt-bridge`).
+
+================================================================================
+2. HOW THE SYSTEM WORKS (END-TO-END DATA FLOW)
+================================================================================
+A. Four Data Ingestion Channels:
+   1. Live OpenWeatherMap API Poller (`backend/app/services/live_weather_poller.py`):
+      - Polls India's 749-district catalog in rotating batches via APScheduler (plus on-demand via `POST /api/v1/weather/refresh-live`) with strict OpenWeatherMap free-tier quota guards (`<= 45 calls/min` and `<= 25,000 calls/24h`).
+      - Stores real-time temperature, feels-like, humidity, pressure, wind speed (km/h), rain, and weather condition in `weather_api_readings`.
+   2. Real Physical Hardware Station (`scripts/arduino_serial_bridge.py` + `POST /api/v1/stations/register` & `/data`):
+      - Auto-detects Arduino connected over USB Serial (`COM5` @ `9600` baud), registers it as `ARDUINO_01` with `is_simulated = false`, parses live Temperature (°C) and Humidity (%) readings, and streams them to PostgreSQL every 5 seconds.
+      - Strictly separated from simulated stations (`is_simulated = true`) in both database and UI.
+   3. Simulated IoT Test Nodes (`DL001`, `MH001`, `PB001`, `RJ001`, `TN001`):
+      - Marked `is_simulated = true` (`[S]` badge in UI), generating synthetic time-series traces every 2 minutes for testing without touching real hardware records.
+   4. Citizen Weather Reports (`POST /api/v1/reports`):
+      - Public submission form (`/report`) supporting text, category, coordinates, and EXIF/GPS-stripped photos.
+      - Routed through Kafka (`weather.citizen`) -> `data-pipeline/consumers/main_consumer.py` -> AI Classification -> Semantic Deduplication -> Multi-Source Credibility Verification -> PostgreSQL (`weather_events`) -> WebSocket live broadcast.
+
+B. Historical Climatology Integration (NASA POWER + Open-Meteo):
+   - Automated collector (`experiments/fetch_nasa_power.py`) fetches 2015–2024 daily records for 15 Indian cities from:
+     - NASA POWER Daily API (`T2M`, `T2M_MAX`, `T2M_MIN`, `RH2M`, `PRECTOTCORR`, `WS10M` -> km/h, `PS` -> hPa).
+     - Open-Meteo Historical Archive API (`temperature_2m_mean/max/min`, `relative_humidity_2m_mean`, `precipitation_sum`, `wind_speed_10m_mean`, `surface_pressure_mean`).
+   - Standardized into `nasa_power_dataset.csv` and `open_meteo_dataset.csv` (54,795 daily city-wise records each; 0 missing values, 0 duplicates, 0 range violations).
+   - Pre-aggregated into `ai-engine/data/nasa_power_climatology.json` and `ai-engine/data/historical_comparison.json` for fast API lookup (`GET /api/v1/weather/historical-comparison`).
+
+C. AI/ML Engine (`ai-engine/`):
+   1. Event Classification (`classification/classifier.py`): 7 categories (`Rainfall`, `Thunderstorm`, `Flood`, `Heatwave`, `Fog`, `DustStorm`, `StrongWind`).
+   2. Semantic Deduplication (`deduplication/deduplicator.py`): Sentence Transformers (`all-MiniLM-L6-v2`) + Haversine geographic gate + time-window gate + pgvector cosine similarity.
+   3. Multi-Source Credibility Verifier (`verification/verifier.py`, `verification/climatology.py`):
+      - Combines 4 weighted sub-scores: text plausibility (0.30), source reliability (0.20), location consistency (0.25), physical plausibility (0.25).
+      - Physical plausibility checks hard India limits, live OpenWeatherMap & station deltas, and a conservative multi-source historical climatology envelope combining Open-Meteo + NASA POWER (without treating gridded product agreement as independent ground truth).
+   4. ML Weather Hazard Risk Predictor (`risk_prediction/predictor.py`, `risk_prediction/train.py`):
+      - Trained `GradientBoostingClassifier(n_estimators=100, max_depth=3)` (`risk-gb-v1`, saved to `ai-engine/trained_models/risk_predictor_v1.joblib`) on 8 meteorological & engineered features (`temperature_c`, `humidity_pct`, `precipitation_mm`, `wind_speed_kmh`, `surface_pressure_hpa`, `temp_deviation_c`, `heat_humidity_index`, `precip_wind_interaction`).
+      - Exposed via `POST /api/v1/ai/predict-risk` and `GET /api/v1/ai/live-risk-overview` for live batch inference across all OpenWeatherMap API districts and IoT/hardware stations.
+   5. Platform Advisory Engine (`backend/app/services/advisory_engine.py`):
+      - Deterministic meteorological threshold rules on live OpenWeatherMap readings (Heatwave, Cold Wave, Rainfall, Thunderstorm, Strong Wind, Dense Fog) generating threshold-validated alerts with explicit `issued_by` and `data_source` provenance.
+
+D. Website Pages & Features (`frontend/`):
+   - `/` (Overview): Interactive Survey-of-India 36-unit GeoJSON Leaflet map (28 states + 8 UTs, external State -> District dropdowns, selectable Temperature/Rainfall/Humidity/Wind/Alert layers, temperature heatmap + legend, zoom-dependent markers), Active Events panel, Observation Stations table, OpenWeatherMap Live Feed, and live 60s `AutoRefreshBadge` countdown.
+   - `/map`: Full-screen India Synoptic Map with Category + State + District filters and multi-layer controls.
+   - `/station` & `/analytics`: Station selector (`1 Hardware` vs `5 Simulated [S]`), 30s `AutoRefreshBadge`, 24h/7d Tufte small-multiple time-series charts, interactive ML Risk Prediction card, and NASA POWER vs Open-Meteo Historical Comparison panel (2015–2024).
+   - `/predictions`: Dedicated ML Predictions & Model Analytics tab showing live hazard risk inference across all OpenWeatherMap API districts + Arduino hardware + simulated IoT stations, 4 Recharts graphs (Live Risk Distribution, Feature Importances, Per-Class Test Metrics, Temp vs Humidity Risk Scatter), interactive simulator, and 60s `AutoRefreshBadge`.
+   - `/events`, `/events/[id]`, `/alerts`: Searchable/paginated events table with CSV export, source breakdown (`citizen`, `iot`, `api`, `social`), confidence bars, event provenance detail view, severity-tiered alert cards with `issued_by`/`data_source`, live WebSocket updates, and 60s `AutoRefreshBadge`.
+   - `/report`, `/admin`, `/auth/login`, `/auth/register`: Citizen report intake, moderator/admin keyboard-shortcut review queue (`[A]/[F]/[R]`) with audit log, JWT + CSRF authentication.
+
+================================================================================
+3. MEASURED EXPERIMENTAL RESULTS (STRICTLY VERIFIED)
+================================================================================
+1. Disaster Message Classifier (`results/classifier_eval.json`, 7,010 deduplicated messages, 5 seeds):
+   - `char_ngram_linear_svc` (best): Accuracy `0.8061 ± 0.0074`, Macro-F1 `0.7498 ± 0.0147` (Genre shift direct+social -> news: Accuracy `0.6251`, Macro-F1 `0.5034`).
+   - `tfidf_linear_svc`: Accuracy `0.7852 ± 0.0049`, Macro-F1 `0.7321 ± 0.0149`.
+   - `tfidf_logistic_regression`: Accuracy `0.7700 ± 0.0084`, Macro-F1 `0.7276 ± 0.0112`.
+
+2. Semantic Deduplication (`results/dedup_eval.json`, 1,140 labelled pairs: 440 val, 700 unseen-paraphrase test):
+   - `sbert_with_gates` (validation-tuned t=0.05): Precision `1.0000`, Recall `1.0000`, F1 `1.0000`, ROC-AUC `1.0000`.
+   - `tfidf_word_cosine` (t=0.06): F1 `0.7455`, ROC-AUC `0.8440`.
+
+3. Kafka Pipeline Load Test (`results/pipeline_eval.json`, 10s per rate):
+   - `10 msgs/s`: 0.0% loss, p50 `3.42 ms`, p99 `20.94 ms`.
+   - `200 msgs/s`: 0.0% loss, p50 `1.99 ms`, p99 `3.35 ms`.
+
+4. NASA POWER vs Open-Meteo Cross-Source Agreement (`results/nasa_dataset_summary.json`, 54,795 paired days):
+   - Mean Temperature: r = `0.9636`, MAE = `1.2368 °C`, RMSE = `1.5999 °C`, Bias (NASA - OM) = `+0.2661 °C`.
+   - Relative Humidity: r = `0.8428`, MAE = `9.6090 %`, Bias = `-5.8149 %`.
+   - Precipitation: r = `0.6812`, MAE = `2.7764 mm/day`, Bias = `+0.0740 mm/day`.
+
+5. Cross-Dataset Anomaly Detection (`results/nasa_cross_dataset_eval.json`, chronological Train 2015-2020, Val 2021-2022, Test 2023-2024; 5 seeds; synthetic temperature perturbations [4, 40] °C — NOT real citizen misinformation):
+   - `OM -> OM`: Historical Climatology Macro-F1 `0.9672 ± 0.0012` (AUC `0.9962`), Logistic Regression `0.9657 ± 0.0006` (AUC `0.9958`), Gradient Boosting `0.9649 ± 0.0016` (AUC `0.9869`).
+   - `NASA -> NASA`: Historical Climatology Macro-F1 `0.9675 ± 0.0016` (AUC `0.9956`), Gradient Boosting `0.9653 ± 0.0018` (AUC `0.9903`).
+   - Cross-Dataset Shift (`OM -> NASA`): Gradient Boosting FPR doubles (`0.0541 -> 0.1135`), Macro-F1 drops to `0.9332 ± 0.0024`.
+   - Combined Multi-Source Training (`Combined -> OM` & `Combined -> NASA`): Restores performance on both domains (`Combined -> OM` Gradient Boosting Macro-F1 `0.9657`, FPR `0.0483`; `Combined -> NASA` Macro-F1 `0.9628`, FPR `0.0542`).
+
+6. Credibility Verifier Ablation Study (`results/nasa_ablation_eval.json`, 5 seeds):
+   - Open-Meteo Only: Accuracy `0.9688 ± 0.0025`, Precision `0.9668`, Recall `0.9710`, Macro-F1 `0.9688`, ROC-AUC `0.9836`, FPR `0.0334`.
+   - NASA POWER Only: Accuracy `0.9497 ± 0.0055`, Precision `0.9407`, Recall `0.9600`, Macro-F1 `0.9497`, ROC-AUC `0.9755`, FPR `0.0606`.
+   - Multi-Source (Open-Meteo + NASA POWER): Accuracy `0.9678 ± 0.0024`, Precision `0.9770`, Recall `0.9582`, Macro-F1 `0.9678`, ROC-AUC `0.9774`, FPR `0.0226` (32.3% relative FPR reduction).
+
+7. ML Weather Hazard Risk Predictor (`results/risk_predictor_eval.json`, chronological Train 2015-2020 `n=65,760`, Test 2023-2024 `n=21,930`):
+   - `GradientBoostingClassifier(n_estimators=100, max_depth=3)` (`risk-gb-v1`): Overall Accuracy `0.9595`, Macro-F1 `0.9152`.
+   - Per-class test performance: `low` (Precision `0.9804`, Recall `0.9826`, F1 `0.9815`, support `17,270`), `moderate` (Precision `0.8770`, Recall `0.8693`, F1 `0.8731`, support `3,519`), `high` (Precision `0.8941`, Recall `0.8878`, F1 `0.8909`, support `1,141`).
+
+8. Known Limitations & Pending Work:
+   - Anomaly detection & verifier ablation use synthetic temperature perturbations (`[4, 40] °C`), not real annotated citizen misinformation.
+   - NASA POWER and Open-Meteo are gridded reanalysis products; microclimate urban heat islands may differ from point stations.
+   - Multi-day physical hardware logging (`is_simulated = false`) is required before running `experiments/eval_verifier.py` and `experiments/eval_station.py`.
+
+================================================================================
+4. REPORT WRITING INSTRUCTIONS
+================================================================================
+Structure the report into standard IEEE / Capstone chapters:
+1. Abstract & Keywords
+2. Introduction & Problem Statement
+3. Literature Review / Gap Analysis (single-source gridded bias, unverified crowdsourcing)
+4. System Architecture & Hardware/Software Stack
+5. Methodology (Data Ingestion, Arduino Serial Bridge, NASA POWER Standardization, AI Classifier, SBERT Deduplication, Multi-Source Credibility Verifier)
+6. Experimental Setup & Chronological Anti-Leakage Protocol
+7. Results & Discussion (include Markdown tables for all metrics above + reference the 7 figures in `results/figures/nasa_power/`)
+8. Limitations, Ethical/Safety Controls & Future Work
+9. Conclusion & References

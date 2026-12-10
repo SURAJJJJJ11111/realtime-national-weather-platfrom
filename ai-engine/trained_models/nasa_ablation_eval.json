@@ -1,0 +1,119 @@
+{
+  "generated_at": "2026-12-02T15:28:03.863088+00:00",
+  "protocol": {
+    "train_climatology_period": "2015-01-01 to 2020-12-31",
+    "validation_period": "2021-01-01 to 2022-12-31",
+    "test_period": "2023-01-01 to 2024-12-31",
+    "n_validation_per_seed": 2000,
+    "n_test_per_seed": 2000,
+    "seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+    ],
+    "anomaly_labeling": "Synthetic perturbations [4, 40] deg C on 50% of records (NOT real citizen misinformation)."
+  },
+  "configurations": {
+    "without_nasa_open_meteo_only": {
+      "accuracy_mean": 0.9688,
+      "accuracy_std": 0.0025,
+      "precision_mean": 0.9668,
+      "precision_std": 0.0044,
+      "recall_mean": 0.971,
+      "recall_std": 0.0025,
+      "macro_f1_mean": 0.9688,
+      "macro_f1_std": 0.0025,
+      "roc_auc_mean": 0.9836,
+      "roc_auc_std": 0.0012,
+      "pr_auc_mean": 0.9828,
+      "pr_auc_std": 0.001,
+      "fpr_mean": 0.0334,
+      "fpr_std": 0.0046,
+      "fnr_mean": 0.029,
+      "fnr_std": 0.0025,
+      "confusion_matrix_mean": [
+        [
+          966.6,
+          33.4
+        ],
+        [
+          29.0,
+          971.0
+        ]
+      ],
+      "recall_by_offset": {
+        "subtle": 0.7716,
+        "moderate": 0.9827,
+        "gross": 1.0
+      }
+    },
+    "nasa_power_only": {
+      "accuracy_mean": 0.9497,
+      "accuracy_std": 0.0055,
+      "precision_mean": 0.9407,
+      "precision_std": 0.0096,
+      "recall_mean": 0.96,
+      "recall_std": 0.0021,
+      "macro_f1_mean": 0.9497,
+      "macro_f1_std": 0.0055,
+      "roc_auc_mean": 0.9755,
+      "roc_auc_std": 0.0012,
+      "pr_auc_mean": 0.9741,
+      "pr_auc_std": 0.0012,
+      "fpr_mean": 0.0606,
+      "fpr_std": 0.0104,
+      "fnr_mean": 0.04,
+      "fnr_std": 0.0021,
+      "confusion_matrix_mean": [
+        [
+          939.4,
+          60.6
+        ],
+        [
+          40.0,
+          960.0
+        ]
+      ],
+      "recall_by_offset": {
+        "subtle": 0.7038,
+        "moderate": 0.9676,
+        "gross": 0.9997
+      }
+    },
+    "with_nasa_multi_source": {
+      "accuracy_mean": 0.9678,
+      "accuracy_std": 0.0024,
+      "precision_mean": 0.977,
+      "precision_std": 0.0049,
+      "recall_mean": 0.9582,
+      "recall_std": 0.0029,
+      "macro_f1_mean": 0.9678,
+      "macro_f1_std": 0.0024,
+      "roc_auc_mean": 0.9774,
+      "roc_auc_std": 0.0013,
+      "pr_auc_mean": 0.9769,
+      "pr_auc_std": 0.0012,
+      "fpr_mean": 0.0226,
+      "fpr_std": 0.0049,
+      "fnr_mean": 0.0418,
+      "fnr_std": 0.0029,
+      "confusion_matrix_mean": [
+        [
+          977.4,
+          22.6
+        ],
+        [
+          41.8,
+          958.2
+        ]
+      ],
+      "recall_by_offset": {
+        "subtle": 0.6802,
+        "moderate": 0.9709,
+        "gross": 1.0
+      }
+    }
+  }
+}

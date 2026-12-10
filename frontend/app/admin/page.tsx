@@ -2,16 +2,15 @@
 import { useCallback, useEffect, useState } from "react";
 import BulletinShell from "@/components/bulletin/BulletinShell";
 import { formatTimeIST } from "@/lib/bulletin";
+import { extractErrorMessage, getCookie } from "@/lib/apiError";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-function getCookie(name: string): string | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(new RegExp(`(^| )${name}=([^;]+)`));
-  return match ? decodeURIComponent(match[2]) : null;
-}
-
-async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T | null> {
+async function apiFetch<T>(
+  path: string,
+  opts: RequestInit = {},
+  onError?: (msg: string) => void
+): Promise<T | null> {
   try {
     const method = (opts.method ?? "GET").toUpperCase();
     const csrf = ["POST", "PUT", "PATCH", "DELETE"].includes(method) ? getCookie("nwip_csrf") : null;
@@ -24,8 +23,14 @@ async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T | nu
       window.location.href = "/auth/login";
       return null;
     }
-    return r.ok ? ((await r.json()) as T) : null;
+    if (!r.ok) {
+      const err: { detail?: unknown } = await r.json().catch(() => ({}));
+      onError?.(extractErrorMessage(err.detail, `Request failed (${r.status})`));
+      return null;
+    }
+    return (await r.json()) as T;
   } catch {
+    onError?.("Network error contacting backend.");
     return null;
   }
 }
@@ -53,13 +58,15 @@ export default function AdminPage() {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError("");
     const [p, a] = await Promise.all([
-      apiFetch<{ items?: PendingReport[] }>("/admin/reports/pending?page_size=50"),
-      apiFetch<{ items?: AuditEntry[] }>("/admin/audit-logs?page_size=25"),
+      apiFetch<{ items?: PendingReport[] }>("/admin/reports/pending?page_size=50", {}, setError),
+      apiFetch<{ items?: AuditEntry[] }>("/admin/audit-logs?page_size=25", {}, setError),
     ]);
     if (p?.items) setPending(p.items);
     if (a?.items) setAudit(a.items);
@@ -119,6 +126,12 @@ export default function AdminPage() {
             Sign Out
           </button>
         </div>
+
+        {error && (
+          <p role="alert" className="px-3 py-2 text-xs font-mono rounded-md bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800">
+            {error}
+          </p>
+        )}
 
         {notice && (
           <p role="status" className="px-3 py-2 text-xs font-mono rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">

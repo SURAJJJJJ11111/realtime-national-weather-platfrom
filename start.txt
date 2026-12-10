@@ -1,0 +1,66 @@
+HOW TO START — NATIONAL WEATHER INTELLIGENCE PLATFORM (NWIP / SIH26069)
+========================================================================
+
+1. PREREQUISITES
+   - Make sure Docker Desktop is open and running.
+
+2. OPEN TERMINAL IN PROJECT FOLDER
+   cd "c:\Users\suraj\OneDrive\Desktop\Capstone Project\national-weather-platform"
+
+3. FIRST-TIME ONLY: CREATE .env FILE
+   copy .env.example .env
+   (Recommended: add OPENWEATHER_API_KEY inside .env for live 749-district OpenWeatherMap polling within free-tier limits.)
+
+4. START ALL SERVICES
+   docker compose up -d
+
+   (Tip: If Kafka fails on the very first try after a PC restart, run `docker compose up -d` one more time.)
+
+5. CHECK EVERYTHING IS RUNNING
+   docker compose ps
+   (You should see 10 containers Up: postgres, zookeeper, kafka, kafka-ui, mosquitto, redis, backend, frontend, consumer, mqtt-bridge.)
+
+6. FIRST-TIME ONLY (OR AFTER `docker compose down -v`): SEED STATIONS & TOPICS
+   (Note: Database tables are migrated automatically on backend startup.)
+   docker cp scripts/seed.py nwip_backend:/tmp/seed.py
+   docker exec -e PYTHONPATH=/app nwip_backend python /tmp/seed.py
+   docker exec nwip_backend rm -f /tmp/seed.py
+   .\scripts\create_topics.ps1
+
+   (Tip for live demo: Start the stack 15-20 minutes before presenting so the OWM poller fills all 724 districts at 45/min; 3-5 minutes is enough for 135+ districts and alerts.)
+
+7. OPEN IN YOUR BROWSER
+   - Overview & Synoptic Map          : http://localhost:3000
+   - Full-Screen Map                  : http://localhost:3000/map
+   - Weather Events                   : http://localhost:3000/events
+   - Weather Alerts & Advisories      : http://localhost:3000/alerts
+   - Stations & NASA POWER Comparison : http://localhost:3000/station
+   - ML Predictions & 72h Forecasting : http://localhost:3000/predictions
+   - Citizen Report Form              : http://localhost:3000/report
+   - Moderator / Admin Console        : http://localhost:3000/admin
+   - Backend API Docs (Swagger)       : http://localhost:8000/api/v1/docs
+   - Kafka UI                         : http://localhost:8080
+
+8. DEMO LOGINS (AFTER SEEDING)
+   - Admin     : admin@nwip.dev / Admin@12345
+   - Moderator : mod@nwip.dev / Mod@12345
+
+9. OPTIONAL: STREAM LIVE ARDUINO HARDWARE DATA (USB SERIAL)
+   python scripts/arduino_serial_bridge.py
+   (Or specify port explicitly: python scripts/arduino_serial_bridge.py --port COM5 --baud 9600)
+
+10. OPTIONAL: RE-RUN NASA POWER DATA & ML EXPERIMENTS / TRAINING
+   python experiments/fetch_nasa_power.py
+   python experiments/eval_nasa_cross_dataset.py
+   docker exec nwip_backend python /ai-engine/risk_prediction/train.py
+   docker exec nwip_backend python /ai-engine/risk_prediction/train_forecaster.py
+
+11. OPTIONAL: RUN VERIFICATION TESTS
+   docker exec nwip_backend python -m pytest tests/test_ai.py tests/test_health.py tests/test_nasa_power.py -v
+
+12. STOP THE PROJECT
+    - Normal stop (RECOMMENDED — keeps all saved stations, users & weather data):
+      docker compose down
+
+    - Full reset (WARNING: `-v` DELETES the `postgres_data` volume; you will need to re-run step 6 `seed.py` next time):
+      docker compose down -v

@@ -62,3 +62,7 @@ export const getReports = (params?: Record<string, unknown>) =>
 // ── Analytics ─────────────────────────────────────────────────────────────
 export const getAnalyticsSummary = () => apiClient.get("/analytics/summary");
 export const getEventAnalytics = () => apiClient.get("/analytics/events");
+
+// ── Historical Reference (NASA POWER & Open-Meteo) ────────────────────────
+export const getHistoricalComparison = (params?: { city?: string; year?: number }) =>
+  apiClient.get("/weather/historical-comparison", { params });

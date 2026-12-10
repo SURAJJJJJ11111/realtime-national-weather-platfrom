@@ -2,6 +2,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import BulletinShell from "@/components/bulletin/BulletinShell";
+import { extractErrorMessage, getCookie } from "@/lib/apiError";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -55,14 +56,16 @@ export default function ReportPage() {
       if (longitude) fd.append("longitude", longitude);
       if (photo) fd.append("photo", photo);
 
+      const csrf = getCookie("nwip_csrf");
       const res = await fetch(`${API_BASE}/api/v1/reports`, {
         method: "POST",
         credentials: "include",
+        headers: csrf ? { "X-CSRF-Token": csrf } : undefined,
         body: fd,
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail ?? `Submission failed (${res.status})`);
+        const err: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(err.detail, `Submission failed (${res.status})`));
       }
       const data = await res.json();
       setSubmittedId(data.id);
