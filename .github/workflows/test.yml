@@ -18,6 +18,9 @@ jobs:
         run: |
           pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir -r backend/requirements.txt pytest
+      - name: Train weather classifier
+        run: |
+          python ai-engine/classification/train.py
       - name: Run unit tests (no Docker required)
         run: |
           pytest backend/tests/ ai-engine/tests/ -v --tb=short
