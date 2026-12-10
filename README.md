@@ -1,175 +1,217 @@
-# National Weather Intelligence Platform (NWIP)
-### SIH26069 | Capstone Project
-
-A centralized, real-time, AI-powered weather intelligence, crowdsourced hazard verification, and historical climatology validation platform for India. It ingests weather observations from live APIs, physical IoT hardware, simulated sensor nodes, and citizen reports; verifies and deduplicates events using machine learning and multi-source climatology; and visualizes live conditions, advisories, and 24h–72h hazard forecasts on an interactive India synoptic map.
-
+<div align="center">
+National Weather Intelligence Platform
+Real-time weather intelligence. Multi-source verification. Predictive analytics.
+Smart India Hackathon · SIH26069 · Capstone Research Project
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?style=flat-square)
+![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=flat-square)
+![Kafka](https://img.shields.io/badge/Apache_Kafka-Streaming-231F20?style=flat-square)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square)
+Overview · Architecture · Research · Quick Start · API
+</div>
 ---
-
-## Key Features & Data Channels
-
-### 1. Four Real-Time Data Ingestion Channels
-- **Live OpenWeatherMap Poller (`backend/app/services/live_weather_poller.py`):** Polls India's 749-district catalog in rotating batches via APScheduler (and on-demand via `POST /api/v1/weather/refresh-live`) with free-tier quota guards (`<= 45 calls/min`, `<= 25,000 calls/24h`).
-- **Physical Hardware Station (`scripts/arduino_serial_bridge.py`):** Auto-detects an Arduino over USB Serial (e.g., `COM5` @ `9600` baud), registers it as `ARDUINO_01` (`is_simulated = false`), and streams live temperature (°C) and humidity (%) readings to PostgreSQL every 5 seconds.
-- **Simulated IoT Test Nodes:** Five simulated stations (`DL001`, `MH001`, `PB001`, `RJ001`, `TN001`, marked `is_simulated = true` / `[S]`) generating synthetic traces for testing, strictly separated from real hardware records.
-- **Citizen Weather Reports (`/report` -> `POST /api/v1/reports`):** Public hazard reporting with EXIF/GPS-stripped photo uploads, routed through Apache Kafka (`weather.citizen`) -> AI classification -> semantic deduplication -> multi-source credibility verification -> PostgreSQL -> WebSocket live broadcast.
-
-### 2. Historical Climatology (NASA POWER + Open-Meteo, 2015–2024)
-- Automated collector (`experiments/fetch_nasa_power.py`) standardizes 10 years of daily records across 15 Indian cities (**54,795 paired daily records** per source, 0 missing values).
-- Pre-aggregated climatology (`ai-engine/data/nasa_power_climatology.json` and `ai-engine/data/historical_comparison.json`) powers fast API lookups (`GET /api/v1/weather/historical-comparison`) and physical plausibility verification.
-
-### 3. AI / ML Engine (`ai-engine/`)
-- **Event Classifier (`classification/classifier.py`):** 7-category weather event classification (`Rainfall`, `Thunderstorm`, `Flood`, `Heatwave`, `Fog`, `DustStorm`, `StrongWind`).
-- **Semantic Deduplicator (`deduplication/deduplicator.py`):** `all-MiniLM-L6-v2` Sentence Transformers + Haversine geographic gate + time-window gate + `pgvector` cosine similarity.
-- **Multi-Source Credibility Verifier (`verification/verifier.py`, `verification/climatology.py`):** Weighted fusion of text plausibility (`0.30`), source reliability (`0.20`), location consistency (`0.25`), and physical plausibility (`0.25`) against India limits, live OpenWeatherMap/station deltas, and a combined Open-Meteo + NASA POWER climatology envelope.
-- **ML Weather Hazard Risk Predictor (`risk_prediction/predictor.py`):** `GradientBoostingClassifier` (`risk-gb-v1`) predicting `low` / `moderate` / `high` risk across all live OpenWeatherMap districts and IoT/hardware stations (`POST /api/v1/ai/predict-risk`, `GET /api/v1/ai/live-risk-overview`).
-- **Calibrated 24h / 48h / 72h Hazard Forecaster (`risk_prediction/forecaster.py`):** `GradientBoostingClassifier` + `CalibratedClassifierCV` (`hazard-cal-v1`) predicting calibrated probabilities for `heavy_rainfall`, `extreme_heat`, `extreme_cold`, and `strong_winds`.
-- **Platform Advisory Engine (`backend/app/services/advisory_engine.py`):** Deterministic meteorological threshold rules on live OpenWeatherMap readings generating threshold-validated alerts with explicit `issued_by` and `data_source` provenance.
-
----
-
-## Tech Stack
-
-| Layer | Technologies |
-|-------|-------------|
-| **Frontend** | Next.js 14 (App Router), TypeScript, Tailwind CSS, Leaflet (36-unit India GeoJSON synoptic map), Recharts, Tufte-style SVG small multiples, WebSocket live alerts, Light/Dark theme, English/Hindi toggle |
-| **Backend** | FastAPI (Python 3.12), SQLAlchemy 2.0, Alembic, Pydantic v2, APScheduler, JWT `httpOnly` cookies + CSRF protection, bcrypt, SlowAPI |
-| **Streaming & Messaging** | Apache Kafka + Zookeeper, Eclipse Mosquitto MQTT broker (TLS 8883 + bridge), Redis pub/sub |
-| **Databases** | PostgreSQL 16 + PostGIS + TimescaleDB + `pgvector` |
-| **Containerization** | 10-service Docker Compose stack (`postgres`, `zookeeper`, `kafka`, `kafka-ui`, `mosquitto`, `redis`, `backend`, `frontend`, `consumer`, `mqtt-bridge`) |
-
----
-
-## Quick Start
-
-### Prerequisites
-- Docker Desktop 4.x+
-- Python 3.12+ (optional, for local experiments / Arduino serial bridge)
-- Node.js 18+ (optional, for local frontend development)
-
-### 1. Clone and Configure
+Overview
+Weather observations are only as useful as their reliability. NWIP brings live meteorological observations, physical sensor readings, historical climate records and citizen-reported hazards into a single platform for India.
+Rather than treating every incoming observation as equally trustworthy, the system combines machine learning, geographic and temporal constraints, historical climatology and physical plausibility checks to assess incoming reports. An interactive dashboard presents current conditions, weather advisories and probabilistic hazard forecasts.
+Geographic coverage	Historical observations	Forecast horizons	Infrastructure
+749 districts	109,590 source records	24 / 48 / 72 hours	10 containerized services
+Historical coverage comprises 54,795 paired city-days from two sources across 15 cities, not historical observations for all 749 districts.
+What the platform does
+Capability	Implementation
+Live weather monitoring	Rotating OpenWeatherMap polling across the 749-district catalog, with API quota controls
+Physical IoT telemetry	Arduino UNO and DHT11, streaming temperature and humidity over USB serial every five seconds
+Citizen hazard reporting	Photo-enabled reports, metadata stripping, asynchronous processing and live event updates
+Semantic duplicate detection	Sentence Transformers, geographic and temporal gates, and pgvector similarity search
+Credibility assessment	Weighted evidence fusion using live observations and dual-source historical climatology
+Current risk assessment	Gradient boosting for low, moderate and high risk categories
+Hazard forecasting	Calibrated probabilities for heavy rainfall, extreme heat, extreme cold and strong winds
+Operational advisories	Deterministic meteorological thresholds with explicit source provenance
+System architecture
+```mermaid
+flowchart TD
+    A[OpenWeatherMap] --> B[Scheduled Poller]
+    C[Arduino UNO + DHT11] --> D[USB Serial Bridge]
+    E[Simulated IoT Nodes] --> F[MQTT Broker / Bridge]
+    G[Citizen Reports] --> K[Apache Kafka]
+    F --> K
+    K --> H[Stream Consumer]
+    H --> I[Classification / Deduplication / Verification]
+    I --> P[(PostgreSQL)]
+    B --> P
+    D --> J[FastAPI Ingestion]
+    J --> P
+    N[NASA POWER] --> L[Historical Climatology]
+    M[Open-Meteo] --> L
+    L --> I
+    P --> R[Risk / Forecast / Advisory Services]
+    P --> S[FastAPI + WebSocket]
+    R --> S
+    S --> T[Next.js Dashboard]
+```
+The diagram is a logical overview, not a deployment-level wiring specification. Physical Arduino telemetry and simulated MQTT telemetry are distinct ingestion paths.
+Data sources
+Source	Coverage / cadence	Role
+OpenWeatherMap	749-district catalog; rotating scheduled batches	Current meteorological conditions
+Arduino UNO + DHT11	`ARDUINO_01`; five-second readings	Physical temperature and humidity telemetry
+Simulated MQTT nodes	`DL001`, `MH001`, `PB001`, `RJ001`, `TN001`	Controlled pipeline testing
+Citizen reports	On submission	Crowdsourced hazard observations
+NASA POWER	15 cities, 2015–2024	Historical climatology
+Open-Meteo	15 cities, 2015–2024	Independent source comparison and climatology
+Simulated stations are explicitly marked `is_simulated = true`; the physical Arduino station is marked `false`. The OpenWeatherMap poller limits requests to 45 per minute and 25,000 per 24 hours. District coverage does not imply simultaneous observations or five-second refreshes for every district.
+Intelligence engine
+Event classification
+Classifies citizen reports into seven weather-event categories: Rainfall, Thunderstorm, Flood, Heatwave, Fog, DustStorm and StrongWind.
+Semantic deduplication
+Uses `all-MiniLM-L6-v2` sentence embeddings, Haversine distance, time-window constraints and pgvector cosine similarity to identify potentially repeated reports.
+Multi-source credibility verification
+Combines four evidence components:
+Evidence	Weight
+Text plausibility	30%
+Source reliability	20%
+Location consistency	25%
+Physical plausibility	25%
+Physical plausibility incorporates meteorological limits, live weather and station comparisons, and a combined NASA POWER / Open-Meteo climatology envelope. A credibility score is an assessment, not independent proof that a citizen report is true.
+Risk assessment and forecasting
+`risk-gb-v1`: GradientBoostingClassifier for current low, moderate and high risk.
+`hazard-cal-v1`: GradientBoostingClassifier with CalibratedClassifierCV for 24-, 48- and 72-hour hazard probabilities.
+Advisory engine: separate deterministic threshold rules with `issued_by` and `data_source` provenance.
+Research and evaluation
+The following figures are reported in the supplied project evaluation summary. They are retained here with their experimental scope; they should not be interpreted as independently reproduced results or operational disaster-prediction accuracy.
+Experiment	Evaluation protocol	Reported result
+Disaster text classification	7,010 deduplicated messages; five seeds; char-ngram Linear SVC	Accuracy 80.61% ± 0.74 pp; macro-F1 0.7498 ± 0.0147
+Semantic deduplication	700 unseen-paraphrase test pairs; SBERT with gates	F1 1.0000; ROC-AUC 1.0000
+Pipeline benchmark	10 seconds per rate; 10 and 200 messages/s	Reported loss 0%; p99 3.35 ms at 200 messages/s
+Historical source agreement	54,795 paired city-days	Temperature correlation 0.9636; MAE 1.2368 °C
+Credibility verification	Dual-source ablation; five seeds	Accuracy 96.78% ± 0.24 pp; FPR 2.26%; relative FPR reduction 32.3% vs Open-Meteo only
+Current risk classifier	Chronological 2023–2024 test; n = 21,930	Accuracy 95.95%; macro-F1 0.9152
+Hazard forecasting	Chronological 2023–2024 test; n = 10,950 / 10,920	24-hour AUC values below
+24-hour hazard discrimination
+Hazard	ROC-AUC
+Heavy rainfall	0.9200
+Extreme heat	0.9923
+Extreme cold	0.9942
+Strong winds	0.9744
+Evaluation boundaries
+The disaster-text benchmark is not necessarily the same model or dataset as the deployed seven-category classifier.
+Perfect duplicate scores on a paraphrase benchmark do not establish perfect performance on real citizen reports.
+The short pipeline benchmark does not establish sustained full-stack throughput; confirm its measured path before claiming end-to-end latency.
+Cross-source agreement does not establish calibrated physical sensor accuracy. The credibility ablation uses injected errors.
+Risk-label provenance, forecast-time feature availability and independent real-world validation must be audited before interpreting model scores as operational forecasting performance.
+Experiment scripts and measured outputs are organized under `experiments/` and `results/`.
+Technology stack
+Layer	Technologies
+Interface	Next.js 14, TypeScript, Tailwind CSS, Leaflet, Recharts, SVG visualizations
+API and scheduling	FastAPI, Python 3.12, SQLAlchemy 2.0, Alembic, Pydantic v2, APScheduler
+Machine learning	scikit-learn, Sentence Transformers
+Streaming	Apache Kafka, Zookeeper, Eclipse Mosquitto MQTT, Redis pub/sub
+Storage	PostgreSQL 16, PostGIS, TimescaleDB, pgvector
+Security	JWT httpOnly cookies, CSRF protection, bcrypt, SlowAPI
+Deployment	Docker Compose
+Quick start
+Requirements
+Docker Desktop 4.x or compatible Docker Compose installation. Python 3.12+ is required for local experiments and the Arduino bridge; Node.js 18+ is optional for local frontend development.
+1. Clone and configure
 ```bash
 git clone https://github.com/SURAJJJJJ11111/realtime-national-weather-platfrom.git
-cd national-weather-platform
+cd realtime-national-weather-platfrom
 cp .env.example .env
-# Edit .env and add your OPENWEATHER_API_KEY
 ```
-
-### 2. Start All Services
+On PowerShell, use `Copy-Item .env.example .env` instead of `cp` if needed. Set `OPENWEATHER_API_KEY` in `.env`. Obtain a key from OpenWeatherMap. Without a key, the documented fallback is explicitly labeled simulated data. Historical APIs require no key for the documented access method.
+2. Start the platform
 ```bash
 docker compose up -d
-```
-*(If Kafka fails on the very first startup after a reboot, run `docker compose up -d` once more.)*
-
-Verify all 10 containers are running:
-```bash
 docker compose ps
 ```
-
-### 3. Seed Stations & Create Kafka Topics (First-Time Only)
-Database tables are migrated automatically on backend startup. To seed initial stations, demo users, and Kafka topics:
+The stack contains ten services: `postgres`, `zookeeper`, `kafka`, `kafka-ui`, `mosquitto`, `redis`, `backend`, `frontend`, `consumer`, and `mqtt-bridge`.
+3. Initialize a fresh development installation
+The backend applies database migrations at startup. Run the following PowerShell commands for initial station, demo-user and Kafka topic setup:
 ```powershell
 docker cp scripts/seed.py nwip_backend:/tmp/seed.py
 docker exec -e PYTHONPATH=/app nwip_backend python /tmp/seed.py
 docker exec nwip_backend rm -f /tmp/seed.py
 .\scripts\create_topics.ps1
 ```
-
-**Demo Logins (after seeding):**
-- **Admin:** `admin@nwip.dev` / `Admin@12345`
-- **Moderator:** `mod@nwip.dev` / `Mod@12345`
-
-### 4. Access the Platform
-
-| Page / Service | URL |
-|----------------|-----|
-| Overview & Synoptic Map | http://localhost:3000 |
-| Full-Screen India Map | http://localhost:3000/map |
-| Weather Events | http://localhost:3000/events |
-| Weather Alerts & Advisories | http://localhost:3000/alerts |
-| Stations & NASA POWER Comparison | http://localhost:3000/station |
-| ML Predictions & 72h Forecasting | http://localhost:3000/predictions |
-| Citizen Report Form | http://localhost:3000/report |
-| Moderator / Admin Console | http://localhost:3000/admin |
-| Backend API Docs (Swagger) | http://localhost:8000/api/v1/docs |
-| Health Check | http://localhost:8000/api/v1/health |
-| Kafka UI | http://localhost:8080 |
-
----
-
-## Optional Workflows
-
-### Stream Live Arduino Hardware Data (USB Serial)
+Demo accounts are for local development only. Consult `scripts/seed.py` for credentials; change default credentials before exposing the service publicly.
+4. Open the dashboard
+Visit localhost:3000.
+Interface	Address
+Overview	http://localhost:3000
+Full-screen map	http://localhost:3000/map
+Weather events	http://localhost:3000/events
+Alerts and advisories	http://localhost:3000/alerts
+Stations and climatology	http://localhost:3000/station
+Predictions	http://localhost:3000/predictions
+Citizen reporting	http://localhost:3000/report
+Administration	http://localhost:3000/admin
+Swagger documentation	http://localhost:8000/api/v1/docs
+Kafka UI	http://localhost:8080
+Hardware integration
+Connect an Arduino UNO running the compatible DHT11 serial sketch via USB, then start the serial bridge:
 ```bash
 python scripts/arduino_serial_bridge.py
-# Or specify port explicitly:
+```
+For an explicit Windows serial port:
+```bash
 python scripts/arduino_serial_bridge.py --port COM5 --baud 9600
 ```
+The bridge registers `ARDUINO_01` and streams temperature and humidity. Pressure, wind and rainfall are not measured by the DHT11 hardware.
+API reference
+Method	Endpoint	Purpose
 
-### Re-run NASA POWER Experiments & ML Training
+GET	`/api/v1/health`	Service health
+POST	`/api/v1/weather/refresh-live`	Request live weather refresh
+GET	`/api/v1/weather/historical-comparison`	Historical source comparison
+POST	`/api/v1/reports`	Submit citizen observation
+POST	`/api/v1/ai/predict-risk`	Current risk assessment
+GET	`/api/v1/ai/live-risk-overview`	Live risk overview
+See the running Swagger interface for request schemas and authentication requirements.
+Reproducibility and testing
+Historical collection and evaluation:
 ```bash
 python experiments/fetch_nasa_power.py
 python experiments/eval_nasa_cross_dataset.py
+```
+Model training (development environment only; may replace saved model artifacts):
+```bash
 docker exec nwip_backend python /ai-engine/risk_prediction/train.py
 docker exec nwip_backend python /ai-engine/risk_prediction/train_forecaster.py
 ```
-
-### Run Verification Tests
+Selected backend tests:
 ```bash
 docker exec nwip_backend python -m pytest tests/test_ai.py tests/test_health.py tests/test_nasa_power.py -v
 ```
-
-### Stop the Stack
+Full CI test command, after installing dependencies and preparing the classifier artifact:
 ```bash
-# Recommended (preserves database volume, stations, and weather data):
+pytest backend/tests/ ai-engine/tests/ -v --tb=short
+```
+The classifier requires `ai-engine/trained_models/classifier_v1.joblib`. If absent, inspect and run `ai-engine/classification/train.py` with its required training data and dependencies before testing. No passing CI status is claimed here.
+To stop the stack while preserving persistent data:
+```bash
 docker compose down
-
-# Full reset (deletes postgres_data volume; requires re-running seed.py):
-docker compose down -v
 ```
-
----
-
-## Project Structure
-
+Avoid `docker compose down -v` unless intentionally resetting the database and other Compose volumes.
+Repository layout
+```text
+realtime-national-weather-platfrom/
+├── frontend/          # Dashboard and interactive maps
+├── backend/           # APIs, scheduling and advisory services
+├── ai-engine/         # Classification, verification and prediction
+├── data-pipeline/     # Kafka and MQTT processing
+├── experiments/       # Historical collection and evaluation
+├── results/           # Experimental outputs
+├── report_figures/    # Screenshots and publication figures
+├── infrastructure/    # Infrastructure and database initialization
+├── docs/              # Technical documentation
+├── scripts/           # Hardware bridge and initialization utilities
+└── docker-compose.yml # Service orchestration
 ```
-national-weather-platform/
-├── frontend/          # Next.js 14 (App Router), TypeScript, Tailwind CSS, Leaflet, Recharts
-├── backend/           # FastAPI, SQLAlchemy 2.0, APScheduler, advisory & forecast services
-├── ai-engine/         # Classifier, SBERT deduplicator, verifier, risk predictor, 72h forecaster
-├── data-pipeline/     # Kafka producers/consumers, MQTT bridge
-├── experiments/       # NASA POWER & Open-Meteo data fetchers and cross-dataset evaluation
-├── results/           # Measured evaluation JSONs and generated experiment figures
-├── report_figures/    # UI screenshots and publication figures
-├── infrastructure/    # Docker configs, DB init scripts
-├── docs/              # Architecture, API, and NASA POWER integration documentation
-├── scripts/           # Seeding, Kafka topic setup, Arduino USB serial bridge
-└── docker-compose.yml # 10-service container orchestration
-```
-
+Scope and limitations
+NWIP is an academic research prototype, not an official meteorological warning service. Live API coverage, sensor quality and historical data availability constrain its outputs. Physical hardware currently measures temperature and humidity only. Simulated stations and experimental faults must remain distinguishable from real observations. Forecast probabilities and risk labels should not replace official weather advisories or emergency guidance.
+License
+Academic / capstone use only, as stated in the project documentation. No additional open-source license is asserted.
 ---
-
-## Verified Evaluation Summary
-
-| Module | Dataset / Protocol | Key Measured Result |
-|--------|--------------------|---------------------|
-| **Disaster Classifier** (`char_ngram_linear_svc`) | 7,010 deduplicated messages, 5 seeds | Accuracy `0.8061 ± 0.0074`, Macro-F1 `0.7498 ± 0.0147` |
-| **Semantic Deduplicator** (`sbert_with_gates`) | 700 unseen-paraphrase test pairs | F1 `1.0000`, ROC-AUC `1.0000` |
-| **Kafka Pipeline Load Test** | 10s per rate (`10` & `200 msgs/s`) | `0.0%` loss, p99 `3.35 ms` at `200 msgs/s` |
-| **NASA POWER vs Open-Meteo Agreement** | 54,795 paired city-days (2015–2024) | Mean Temp `r = 0.9636`, MAE `1.2368 °C` |
-| **Multi-Source Credibility Verifier** | Open-Meteo + NASA POWER ablation (5 seeds) | Accuracy `0.9678 ± 0.0024`, FPR `0.0226` (32.3% relative FPR reduction vs OM-only) |
-| **ML Risk Predictor** (`risk-gb-v1`) | Chronological Test 2023–2024 (`n = 21,930`) | Accuracy `0.9595`, Macro-F1 `0.9152` |
-| **72h Hazard Forecaster** (`hazard-cal-v1`) | Chronological Test 2023–2024 (`n = 10,950` / `10,920`) | 24h ROC-AUC: `0.9200` (rain), `0.9923` (heat), `0.9942` (cold), `0.9744` (wind) |
-
----
-
-## External API Setup
-
-### OpenWeatherMap (Required for Live District Data)
-1. Register at https://openweathermap.org/api
-2. Generate an API key
-3. Set `OPENWEATHER_API_KEY=your_key` in `.env`
-
-Without an API key, the platform falls back to clearly labeled simulated data. NASA POWER and Open-Meteo historical APIs require no API key.
-
-## License
-Academic / Capstone use only.
+<div align="center">
+National Weather Intelligence Platform  
+SIH26069 · Applied AI, IoT and Weather Data Engineering
+</div>
